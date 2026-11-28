@@ -3,87 +3,159 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Authorized Audio Files to ZIP</title>
+  <title>Spotify Playlist to MP3 ZIP</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-[#121212] text-white min-h-screen flex items-center justify-center p-4">
-  <div class="bg-[#1A1A1D] border border-[#2A2A2E] rounded-2xl p-8 w-full max-w-lg shadow-2xl">
-    <h1 class="text-2xl font-bold text-violet-400 mb-2">Audio Files → ZIP</h1>
+  <div class="bg-[#1A1A1D] border border-[#2A2A2E] rounded-2xl p-8 w-full max-w-xl shadow-2xl">
+    <h1 class="text-2xl font-bold text-violet-400 mb-2">Spotify Playlist → MP3 ZIP</h1>
     <p class="text-sm text-gray-400 mb-6">
-      Select audio files you own or are authorized to use. They will be bundled into one ZIP without converting or changing them.
+      Paste a <strong>public</strong> Spotify playlist link to fetch songs, embed album details, and download them in a playlist-named ZIP folder.
     </p>
 
-    <label for="audioFiles" class="block text-sm text-gray-300 mb-2">Choose audio files</label>
-    <input
-      id="audioFiles"
-      type="file"
-      accept="audio/*,.aif,.aiff,.alac,.ape,.flac,.m4a,.mp3,.ogg,.opus,.wav,.wma"
-      multiple
-      class="w-full bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500 mb-4"
-    />
+    <div class="flex gap-2 mb-4">
+      <input
+        id="playlistUrl"
+        type="text"
+        placeholder="https://open.spotify.com/playlist/..."
+        class="flex-1 bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500"
+      />
+      <button
+        id="downloadBtn"
+        onclick="startDownload()"
+        class="bg-violet-600 hover:bg-violet-500 transition font-semibold px-6 py-3 rounded-xl text-sm whitespace-nowrap"
+      >
+        Fetch & Download
+      </button>
+    </div>
 
-    <button
-      id="downloadBtn"
-      type="button"
-      onclick="startDownload()"
-      class="w-full bg-violet-600 hover:bg-violet-500 transition font-semibold py-3 rounded-xl text-sm flex items-center justify-center gap-2"
-    >
-      Download ZIP
-    </button>
+    <!-- Playlist Header & Progress Bar -->
+    <div id="playlistHeader" class="hidden mt-6 mb-3 flex items-center justify-between border-b border-[#2A2A2E] pb-3">
+      <div>
+        <p class="text-xs uppercase tracking-wider text-gray-400">Playlist Folder</p>
+        <h2 id="playlistTitle" class="text-lg font-semibold text-white"></h2>
+      </div>
+      <span id="progressCounter" class="text-xs font-medium bg-violet-500/20 text-violet-300 px-3 py-1 rounded-full">
+        0 / 0
+      </span>
+    </div>
 
+    <!-- Live Tracklist -->
+    <ul id="trackList" class="hidden space-y-2 max-h-72 overflow-y-auto pr-1"></ul>
+
+    <!-- Final Status Banner -->
     <div id="statusBox" class="hidden mt-5 p-4 rounded-xl bg-[#121212] border border-[#2A2A2E] text-sm text-gray-300">
-      <p id="statusText">Select one or more audio files to create a ZIP archive.</p>
+      <p id="statusText"></p>
     </div>
   </div>
 
   <script>
-    async function startDownload() {
-      const files = document.getElementById("audioFiles").files;
+    let eventSource = null;
+
+    function startDownload() {
+      const url = document.getElementById("playlistUrl").value.trim();
       const btn = document.getElementById("downloadBtn");
+      const playlistHeader = document.getElementById("playlistHeader");
+      const playlistTitle = document.getElementById("playlistTitle");
+      const progressCounter = document.getElementById("progressCounter");
+      const trackList = document.getElementById("trackList");
       const statusBox = document.getElementById("statusBox");
       const statusText = document.getElementById("statusText");
 
-      if (!files.length) {
-        statusBox.classList.remove("hidden");
-        statusText.innerText = "❌ Select at least one audio file.";
+      if (!url.includes("spotify.com/playlist/")) {
+        alert("Please enter a valid Spotify playlist link!");
         return;
       }
 
+      if (eventSource) eventSource.close();
+
       btn.disabled = true;
       btn.classList.add("opacity-50");
+      playlistHeader.classList.add("hidden");
+      trackList.classList.add("hidden");
+      trackList.innerHTML = "";
       statusBox.classList.remove("hidden");
-      statusText.innerText = `⏳ Creating a ZIP from ${files.length} file(s)...`;
+      statusText.innerText = "🔍 Reading Spotify playlist...";
 
-      try {
-        const formData = new FormData();
-        for (const file of files) {
-          formData.append("files", file);
+      let totalTracks = 0;
+      let completedCount = 0;
+
+      eventSource = new EventSource(`/stream-download?url=${encodeURIComponent(url)}`);
+
+      eventSource.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+
+        if (data.type === "error") {
+          statusText.innerText = "❌ Error: " + data.message;
+          cleanup();
         }
 
-        const response = await fetch("/download-zip", {
-          method: "POST",
-          body: formData,
-        });
+        if (data.type === "init") {
+          totalTracks = data.tracks.length;
+          playlistTitle.innerText = `📁 ${data.playlist_name}`;
+          progressCounter.innerText = `0 / ${totalTracks}`;
+          playlistHeader.classList.remove("hidden");
+          trackList.classList.remove("hidden");
+          statusText.innerText = "⬇️ Downloading tracks and tagging metadata...";
 
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.detail || "ZIP creation failed");
+          data.tracks.forEach((t, idx) => {
+            const li = document.createElement("li");
+            li.id = `track-${idx}`;
+            li.className = "flex items-center justify-between bg-[#121212] border border-[#26262B] rounded-xl px-4 py-2.5 text-sm";
+            li.innerHTML = `
+              <div class="truncate pr-3">
+                <p class="font-medium text-white truncate">${t.title}</p>
+                <p class="text-xs text-gray-400 truncate">${t.artist || "Unknown Artist"}</p>
+              </div>
+              <span id="badge-${idx}" class="text-xs px-2.5 py-1 rounded-full bg-gray-800 text-gray-400 shrink-0">
+                Waiting
+              </span>
+            `;
+            trackList.appendChild(li);
+          });
         }
 
-        const blob = await response.blob();
-        const downloadUrl = window.URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = downloadUrl;
-        a.download = "audio_files.zip";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        window.URL.revokeObjectURL(downloadUrl);
+        if (data.type === "progress") {
+          const badge = document.getElementById(`badge-${data.index}`);
+          if (!badge) return;
 
-        statusText.innerText = `✅ Done! All ${files.length} selected file(s) are in the ZIP.`;
-      } catch (err) {
-        statusText.innerText = "❌ Error: " + err.message;
-      } finally {
+          if (data.status === "downloading") {
+            badge.className = "text-xs px-2.5 py-1 rounded-full bg-violet-500/20 text-violet-300 animate-pulse shrink-0";
+            badge.innerText = "Downloading...";
+            badge.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          } else if (data.status === "done") {
+            completedCount++;
+            progressCounter.innerText = `${completedCount} / ${totalTracks}`;
+            badge.className = "text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 shrink-0";
+            badge.innerText = "✓ Done";
+          } else if (data.status === "failed") {
+            badge.className = "text-xs px-2.5 py-1 rounded-full bg-red-500/20 text-red-300 shrink-0";
+            badge.innerText = "Skipped";
+          }
+        }
+
+        if (data.type === "complete") {
+          statusText.innerText = `✅ Packed ${data.count} songs into "${data.filename}"! Download starting...`;
+          const a = document.createElement("a");
+          a.href = `/get-zip/${data.job_id}`;
+          a.download = data.filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          cleanup();
+        }
+      };
+
+      eventSource.onerror = () => {
+        statusText.innerText = "❌ Connection interrupted. Make sure the terminal server is running.";
+        cleanup();
+      };
+
+      function cleanup() {
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
         btn.disabled = false;
         btn.classList.remove("opacity-50");
       }

@@ -7,3 +7,9 @@
 - `requirements.txt`: declared FastAPI, Uvicorn, and the multipart parser required for file uploads.
 - `.gitignore`: excluded the local virtual environment and Python cache files from version control.
 - Verified ZIP contents for multiple uploads, duplicate filenames, and client-supplied paths; verified unsupported file types are rejected.
+
+### Working-copy update (pending commit)
+
+- `app.py`: added streamed playlist and per-track status events, metadata tagging, playlist-folder ZIP creation, and a job-based ZIP download endpoint.
+- `index.html`: added a playlist header, live track list, per-track status badges, progress count, and completion feedback.
+- These backend and UI edits are currently uncommitted; validation has not been run on them.
