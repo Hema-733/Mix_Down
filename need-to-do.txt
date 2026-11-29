@@ -1,4 +1,7 @@
-1. need to check the that all the music are fetched or not 
+1. need to check the that all the music are fetched or not --- Done
 2. change the location of where it need to me downloaded
 3. need to chech wether is it works for large number of files
 4. need to deploy the project.
+5. the command to run this code is python -m uvicorn app:app --reload
+6. Need to add feature for single song to downloaded
+7. need to add youtube video and audio features too
