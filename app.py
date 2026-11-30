@@ -1,24 +1,28 @@
 import asyncio
+import csv
+import io
 import json
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 import uuid
 import zipfile
+from datetime import datetime
 import requests
 from bs4 import BeautifulSoup
 from fastapi import FastAPI, HTTPException, Header
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
 import yt_dlp
 from mutagen.id3 import ID3, APIC, TIT2, TPE1, TPE2, TALB, TRCK, TCON, TDRC, ID3NoHeaderError
 
 app = FastAPI()
 
-# --- SIMPLE LOGIN CREDENTIALS (Change these anytime!) ---
 VALID_USERNAME = os.getenv("APP_USERNAME", "hema")
 VALID_PASSWORD = os.getenv("APP_PASSWORD", "1234")
+DB_PATH = "history.db"
 
 ACTIVE_TOKENS = set()
 READY_FILES = {}
@@ -29,17 +33,66 @@ class LoginRequest(BaseModel):
 
 class SingleDownloadRequest(BaseModel):
     url: str
-    mode: str  # "spotify_track", "yt_audio", "yt_video"
+    mode: str
     save_dir: str = ""
+
+class NoteRequest(BaseModel):
+    content: str
+
+# --- SQLITE DATABASE ---
+def init_db():
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS downloads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                artist TEXT DEFAULT '',
+                album TEXT DEFAULT '',
+                source TEXT DEFAULT '',
+                count INTEGER DEFAULT 1,
+                last_downloaded TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS notes (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                content TEXT DEFAULT ''
+            )
+        """)
+        conn.execute("INSERT OR IGNORE INTO notes (id, content) VALUES (1, '')")
+
+init_db()
+
+def log_download(title: str, artist: str = "", album: str = "", source: str = "Spotify"):
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    t_clean = title.strip()
+    a_clean = artist.strip()
+    with sqlite3.connect(DB_PATH) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT id, count FROM downloads WHERE LOWER(title) = LOWER(?) AND LOWER(artist) = LOWER(?)",
+            (t_clean, a_clean),
+        )
+        row = cur.fetchone()
+        if row:
+            cur.execute(
+                "UPDATE downloads SET count = ?, last_downloaded = ?, album = COALESCE(NULLIF(?, ''), album) WHERE id = ?",
+                (row[1] + 1, now_str, album.strip(), row[0]),
+            )
+        else:
+            cur.execute(
+                "INSERT INTO downloads (title, artist, album, source, count, last_downloaded) VALUES (?, ?, ?, ?, 1, ?)",
+                (t_clean, a_clean, album.strip(), source, now_str),
+            )
 
 def verify_token(token: str):
     if not token or token not in ACTIVE_TOKENS:
         raise HTTPException(status_code=401, detail="Unauthorized. Please log in again.")
 
+# --- SCRAPERS & METADATA ---
 def get_spotify_playlist(playlist_url: str):
     clean_url = playlist_url.split("?")[0]
     embed_url = clean_url.replace("open.spotify.com/playlist/", "open.spotify.com/embed/playlist/")
-
     res = requests.get(embed_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
     if res.status_code != 200:
         raise HTTPException(status_code=400, detail="Could not load Spotify playlist. Make sure it is Public.")
@@ -104,7 +157,7 @@ def get_spotify_single_track(track_url: str):
         parts = raw.split(" - song and lyrics by ")
         return {"title": parts[0].strip(), "artist": parts[1].strip() if len(parts) > 1 else ""}
 
-    raise HTTPException(status_code=400, detail="Could not extract song details from that Spotify link.")
+    raise HTTPException(status_code=400, detail="Could not extract song details.")
 
 def fetch_itunes_metadata(title: str, artist: str):
     query = f"{title} {artist}".strip()
@@ -191,6 +244,7 @@ def download_spotify_mp3(track: dict, idx: int, out_dir: str):
     mp3_file = f"{final_base}.mp3"
     if os.path.exists(mp3_file):
         apply_id3_tags(mp3_file, meta, idx)
+        log_download(meta["title"], meta["artist"], meta["album"], "Spotify")
         return mp3_file
     return None
 
@@ -201,8 +255,7 @@ def copy_to_custom_folder(source_path: str, save_dir: str, subfolder: str = ""):
     os.makedirs(target_dir, exist_ok=True)
     shutil.copy2(source_path, os.path.join(target_dir, os.path.basename(source_path)))
 
-# --- ROUTES ---
-
+# --- API ROUTES ---
 @app.get("/", response_class=HTMLResponse)
 def serve_ui():
     with open("index.html", "r", encoding="utf-8") as f:
@@ -221,13 +274,109 @@ def logout(x_token: str = Header(default="")):
     ACTIVE_TOKENS.discard(x_token)
     return {"status": "logged_out"}
 
+@app.get("/api/dashboard")
+def get_dashboard(response: Response, x_token: str = Header(default="")):
+    verify_token(x_token)
+    response.headers["Cache-Control"] = "no-store"
+    with sqlite3.connect(DB_PATH) as conn:
+        # Unified Audio Stats: Spotify + YouTube MP3 (everything except YouTube MP4)
+        songs_count = conn.execute(
+            "SELECT COUNT(*) FROM downloads WHERE source != 'YouTube MP4'"
+        ).fetchone()[0]
+
+        videos_unique = conn.execute(
+            "SELECT COUNT(*) FROM downloads WHERE source = 'YouTube MP4'"
+        ).fetchone()[0]
+
+        duplicates_count = conn.execute(
+            "SELECT COUNT(*) FROM downloads WHERE count > 1"
+        ).fetchone()[0]
+
+        artists_count = conn.execute(
+            "SELECT COUNT(DISTINCT LOWER(TRIM(artist))) FROM downloads WHERE TRIM(artist) != '' AND source != 'YouTube MP4'"
+        ).fetchone()[0]
+
+        top_artist_row = conn.execute("""
+            SELECT TRIM(artist) as a, COUNT(*) as song_cnt
+            FROM downloads
+            WHERE TRIM(artist) != '' AND source != 'YouTube MP4'
+            GROUP BY LOWER(TRIM(artist))
+            ORDER BY song_cnt DESC, SUM(count) DESC
+            LIMIT 1
+        """).fetchone()
+
+        note_row = conn.execute("SELECT content FROM notes WHERE id = 1").fetchone()
+
+    return {
+        "songs_downloaded": songs_count,
+        "videos_unique": videos_unique,
+        "duplicates_count": duplicates_count,
+        "artists_count": artists_count,
+        "top_artist": top_artist_row[0] if top_artist_row else "None yet",
+        "top_artist_songs": top_artist_row[1] if top_artist_row else 0,
+        "note": note_row[0] if note_row else ""
+    }
+
+@app.get("/api/history")
+def get_history(response: Response, x_token: str = Header(default="")):
+    verify_token(x_token)
+    response.headers["Cache-Control"] = "no-store"
+    with sqlite3.connect(DB_PATH) as conn:
+        rows = conn.execute("""
+            SELECT title, artist, album, source, count, last_downloaded
+            FROM downloads
+            ORDER BY last_downloaded DESC, id DESC
+        """).fetchall()
+    return [
+        {
+            "title": row[0],
+            "artist": row[1],
+            "album": row[2],
+            "source": row[3],
+            "count": row[4],
+            "last_downloaded": row[5],
+        }
+        for row in rows
+    ]
+
+@app.get("/api/history/export")
+def export_history(token: str):
+    verify_token(token)
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["Title", "Artist", "Album", "Source", "Count", "Last Downloaded"])
+    with sqlite3.connect(DB_PATH) as conn:
+        writer.writerows(conn.execute("""
+            SELECT title, artist, album, source, count, last_downloaded
+            FROM downloads
+            ORDER BY last_downloaded DESC, id DESC
+        """))
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="download-history.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
 @app.get("/api/stream-playlist")
 async def stream_playlist(url: str, token: str, save_dir: str = ""):
-    verify_token(token)
-
     async def event_generator():
         try:
-            playlist_name, tracks = await asyncio.to_thread(get_spotify_playlist, url)
+            verify_token(token)
+            yield ": connected\n\n"
+
+            async def keep_alive(task):
+                while not task.done():
+                    done, _ = await asyncio.wait({task}, timeout=15)
+                    if not done:
+                        yield ": keepalive\n\n"
+
+            playlist_task = asyncio.create_task(asyncio.to_thread(get_spotify_playlist, url))
+            async for heartbeat in keep_alive(playlist_task):
+                yield heartbeat
+            playlist_name, tracks = await playlist_task
         except HTTPException as e:
             yield f"data: {json.dumps({'type': 'error', 'message': e.detail})}\n\n"
             return
@@ -244,9 +393,19 @@ async def stream_playlist(url: str, token: str, save_dir: str = ""):
         for idx, track in enumerate(tracks):
             yield f"data: {json.dumps({'type': 'progress', 'index': idx, 'status': 'downloading'})}\n\n"
             try:
-                mp3_path = await asyncio.to_thread(download_spotify_mp3, track, idx + 1, mp3_dir)
+                download_task = asyncio.create_task(
+                    asyncio.to_thread(download_spotify_mp3, track, idx + 1, mp3_dir)
+                )
+                async for heartbeat in keep_alive(download_task):
+                    yield heartbeat
+                mp3_path = await download_task
                 if mp3_path:
-                    await asyncio.to_thread(copy_to_custom_folder, mp3_path, save_dir, playlist_name)
+                    copy_task = asyncio.create_task(
+                        asyncio.to_thread(copy_to_custom_folder, mp3_path, save_dir, playlist_name)
+                    )
+                    async for heartbeat in keep_alive(copy_task):
+                        yield heartbeat
+                    await copy_task
                     status = "done"
                 else:
                     status = "failed"
@@ -255,18 +414,36 @@ async def stream_playlist(url: str, token: str, save_dir: str = ""):
 
             yield f"data: {json.dumps({'type': 'progress', 'index': idx, 'status': status})}\n\n"
 
-        zip_path = os.path.join(temp_dir, f"{playlist_name}.zip")
-        mp3_files = sorted([f for f in os.listdir(mp3_dir) if f.endswith(".mp3")])
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-            for file in mp3_files:
-                zipf.write(os.path.join(mp3_dir, file), arcname=os.path.join(playlist_name, file))
+        try:
+            zip_path = os.path.join(temp_dir, f"{playlist_name}.zip")
+            mp3_files = sorted([f for f in os.listdir(mp3_dir) if f.endswith(".mp3")])
 
-        job_id = str(uuid.uuid4())
-        READY_FILES[job_id] = {"path": zip_path, "filename": f"{playlist_name}.zip", "media_type": "application/zip"}
+            def create_zip():
+                with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
+                    for file in mp3_files:
+                        zipf.write(os.path.join(mp3_dir, file), arcname=os.path.join(playlist_name, file))
 
-        yield f"data: {json.dumps({'type': 'complete', 'job_id': job_id, 'filename': f'{playlist_name}.zip', 'count': len(mp3_files)})}\n\n"
+            zip_task = asyncio.create_task(asyncio.to_thread(create_zip))
+            async for heartbeat in keep_alive(zip_task):
+                yield heartbeat
+            await zip_task
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+            job_id = str(uuid.uuid4())
+            READY_FILES[job_id] = {
+                "path": zip_path,
+                "filename": f"{playlist_name}.zip",
+                "media_type": "application/zip",
+            }
+
+            yield f"data: {json.dumps({'type': 'complete', 'job_id': job_id, 'filename': f'{playlist_name}.zip', 'count': len(mp3_files)})}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'message': f'Could not create playlist ZIP: {e}'})}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 @app.post("/api/download-single")
 async def download_single(req: SingleDownloadRequest, x_token: str = Header(default="")):
@@ -292,12 +469,13 @@ async def download_single(req: SingleDownloadRequest, x_token: str = Header(defa
                 "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}],
             }
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([req.url])
+                info = ydl.extract_info(req.url, download=True)
             files = [f for f in os.listdir(temp_dir) if f.endswith(".mp3")]
             if not files:
                 raise HTTPException(status_code=400, detail="YouTube audio download failed.")
             file_path = os.path.join(temp_dir, files[0])
             copy_to_custom_folder(file_path, req.save_dir)
+            log_download(info.get("title", files[0]), info.get("uploader", ""), "", "YouTube MP3")
             return file_path, files[0], "audio/mpeg"
 
         elif req.mode == "yt_video":
@@ -310,12 +488,13 @@ async def download_single(req: SingleDownloadRequest, x_token: str = Header(defa
                 "no_warnings": True,
             }
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([req.url])
+                info = ydl.extract_info(req.url, download=True)
             files = [f for f in os.listdir(temp_dir) if f.endswith(".mp4")]
             if not files:
                 raise HTTPException(status_code=400, detail="YouTube video download failed.")
             file_path = os.path.join(temp_dir, files[0])
             copy_to_custom_folder(file_path, req.save_dir)
+            log_download(info.get("title", files[0]), info.get("uploader", ""), "", "YouTube MP4")
             return file_path, files[0], "video/mp4"
 
         raise HTTPException(status_code=400, detail="Invalid mode.")

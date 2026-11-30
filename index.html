@@ -3,143 +3,250 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MelodyVault Downloader</title>
+  <title>MelodyVault</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-[#121212] text-white min-h-screen flex items-center justify-center p-4">
+<body class="bg-[#0F0F12] text-white min-h-screen flex flex-col">
 
-  <!-- SCREEN 1: SIMPLE LOGIN -->
-  <div id="loginScreen" class="bg-[#1A1A1D] border border-[#2A2A2E] rounded-2xl p-8 w-full max-w-md shadow-2xl">
-    <h1 class="text-2xl font-bold text-violet-400 mb-1">MelodyVault</h1>
-    <p class="text-sm text-gray-400 mb-6">Sign in to access your media downloader.</p>
-
-    <form onsubmit="handleLogin(event)" class="space-y-4">
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Username</label>
-        <input id="username" type="text" required placeholder="Enter username"
-          class="w-full bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500" />
+  <!-- LOGIN SCREEN -->
+  <div id="loginScreen" class="flex-1 flex items-center justify-center p-4">
+    <div class="bg-[#1A1A1E] border border-[#2A2A2E] rounded-2xl p-8 w-full max-w-md shadow-2xl">
+      <div class="flex items-center gap-3 mb-2">
+        <div class="w-9 h-9 rounded-xl bg-violet-600 flex items-center justify-center font-bold text-white">MV</div>
+        <h1 class="text-2xl font-bold text-violet-400">MelodyVault</h1>
       </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Password</label>
-        <input id="password" type="password" required placeholder="Enter password"
-          class="w-full bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500" />
-      </div>
-      <p id="loginError" class="hidden text-xs text-red-400"></p>
-      <button type="submit"
-        class="w-full bg-violet-600 hover:bg-violet-500 transition font-semibold py-3 rounded-xl text-sm">
-        Sign In
-      </button>
-    </form>
-  </div>
+      <p class="text-sm text-gray-400 mb-6">Sign in to open your music & video workspace.</p>
 
-  <!-- SCREEN 2: FEATURE SELECTION HUB -->
-  <div id="hubScreen" class="hidden bg-[#1A1A1D] border border-[#2A2A2E] rounded-2xl p-8 w-full max-w-2xl shadow-2xl">
-    <!-- Top Navigation Bar -->
-    <div class="flex items-center justify-between mb-6 pb-4 border-b border-[#2A2A2E]">
-      <button onclick="handleLogout()"
-        class="flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white bg-[#121212] hover:bg-[#252529] border border-[#2E2E34] px-3.5 py-2 rounded-lg transition">
-        ← Back to Login
-      </button>
-      <button onclick="handleLogout()"
-        class="text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 px-3.5 py-2 rounded-lg transition">
-        Logout
-      </button>
-    </div>
-
-    <div class="mb-6">
-      <h1 class="text-2xl font-bold text-violet-400">Choose Your Tool</h1>
-      <p class="text-sm text-gray-400">Welcome back, <span id="welcomeUser" class="text-white font-medium"></span></p>
-    </div>
-
-    <!-- Optional Custom Local Download Folder -->
-    <div class="mb-6 bg-[#121212] border border-[#2A2A2E] rounded-xl p-4">
-      <label class="block text-xs text-gray-400 mb-1">
-        Optional Local Save Folder (leave blank to use browser Downloads only)
-      </label>
-      <input id="customSaveDir" type="text" placeholder="e.g., D:\My Music"
-        class="w-full bg-[#1A1A1D] border border-[#2E2E34] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500" />
-    </div>
-
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <button onclick="openTool('playlist')"
-        class="text-left p-5 rounded-xl bg-[#121212] border border-[#2A2A2E] hover:border-violet-500 transition">
-        <span class="text-xs font-semibold text-violet-400 uppercase tracking-wider">Spotify Batch</span>
-        <h2 class="text-lg font-bold mt-1">Playlist → MP3 ZIP</h2>
-        <p class="text-xs text-gray-400 mt-1">Download an entire public playlist into a named folder with full album tags.</p>
-      </button>
-
-      <button onclick="openTool('spotify_track')"
-        class="text-left p-5 rounded-xl bg-[#121212] border border-[#2A2A2E] hover:border-violet-500 transition">
-        <span class="text-xs font-semibold text-emerald-400 uppercase tracking-wider">Spotify Single</span>
-        <h2 class="text-lg font-bold mt-1">Single Song → MP3</h2>
-        <p class="text-xs text-gray-400 mt-1">Download one Spotify track directly as a tagged MP3 file.</p>
-      </button>
-
-      <button onclick="openTool('yt_audio')"
-        class="text-left p-5 rounded-xl bg-[#121212] border border-[#2A2A2E] hover:border-violet-500 transition">
-        <span class="text-xs font-semibold text-amber-400 uppercase tracking-wider">YouTube Audio</span>
-        <h2 class="text-lg font-bold mt-1">YouTube → MP3</h2>
-        <p class="text-xs text-gray-400 mt-1">Extract high-quality 192kbps MP3 audio from any YouTube link.</p>
-      </button>
-
-      <button onclick="openTool('yt_video')"
-        class="text-left p-5 rounded-xl bg-[#121212] border border-[#2A2A2E] hover:border-violet-500 transition">
-        <span class="text-xs font-semibold text-rose-400 uppercase tracking-wider">YouTube Video</span>
-        <h2 class="text-lg font-bold mt-1">YouTube → MP4</h2>
-        <p class="text-xs text-gray-400 mt-1">Download a YouTube video with audio directly in MP4 format.</p>
-      </button>
+      <form onsubmit="handleLogin(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">Username</label>
+          <input id="username" type="text" required placeholder="hema"
+            class="w-full bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500" />
+        </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">Password</label>
+          <input id="password" type="password" required placeholder="••••"
+            class="w-full bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500" />
+        </div>
+        <p id="loginError" class="hidden text-xs text-red-400"></p>
+        <button type="submit"
+          class="w-full bg-violet-600 hover:bg-violet-500 transition font-semibold py-3 rounded-xl text-sm">
+          Sign In
+        </button>
+      </form>
     </div>
   </div>
 
-  <!-- SCREEN 3: ACTIVE TOOL WORKSPACE -->
-  <div id="toolScreen" class="hidden bg-[#1A1A1D] border border-[#2A2A2E] rounded-2xl p-8 w-full max-w-xl shadow-2xl">
-    <!-- Top Navigation Bar -->
-    <div class="flex items-center justify-between mb-6 pb-4 border-b border-[#2A2A2E]">
-      <button onclick="backToHub()"
-        class="flex items-center gap-1.5 text-xs font-medium text-violet-300 hover:text-white bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 px-3.5 py-2 rounded-lg transition">
-        ← Back to Menu
-      </button>
-      <button onclick="handleLogout()"
-        class="text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 px-3.5 py-2 rounded-lg transition">
-        Logout
-      </button>
-    </div>
+  <!-- AUTHENTICATED APP SHELL -->
+  <div id="appShell" class="hidden flex-1 flex flex-col">
 
-    <h1 id="toolTitle" class="text-2xl font-bold text-white mb-1"></h1>
-    <p id="toolSubtitle" class="text-sm text-gray-400 mb-6"></p>
+    <!-- TOP NAVIGATION BAR (Matches Wireframe) -->
+    <header class="bg-[#17171B] border-b border-[#2A2A2E] px-6 py-3 sticky top-0 z-20">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
+        <!-- Logo -->
+        <button onclick="navigate('home')" class="flex items-center gap-2.5 text-left">
+          <div class="w-9 h-9 rounded-xl bg-violet-600 flex items-center justify-center font-extrabold text-sm tracking-tight">
+            MV
+          </div>
+          <span class="font-bold text-base tracking-wide text-white">MelodyVault</span>
+        </button>
 
-    <div class="flex gap-2 mb-4">
-      <input id="mediaUrl" type="text"
-        class="flex-1 bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500" />
-      <button id="actionBtn" onclick="runSelectedTool()"
-        class="bg-violet-600 hover:bg-violet-500 transition font-semibold px-6 py-3 rounded-xl text-sm whitespace-nowrap">
-        Download
-      </button>
-    </div>
+        <!-- Primary Navigation Links -->
+        <nav class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button id="nav-home" onclick="navigate('home')"
+            class="nav-tab px-3.5 py-2 rounded-lg text-xs font-semibold transition">
+            Home
+          </button>
+          <button id="nav-playlist" onclick="navigate('playlist')"
+            class="nav-tab px-3.5 py-2 rounded-lg text-xs font-semibold transition">
+            Playlist
+          </button>
+          <button id="nav-spotify_track" onclick="navigate('spotify_track')"
+            class="nav-tab px-3.5 py-2 rounded-lg text-xs font-semibold transition">
+            Single Song
+          </button>
+          <button id="nav-yt_audio" onclick="navigate('yt_audio')"
+            class="nav-tab px-3.5 py-2 rounded-lg text-xs font-semibold transition">
+            YouTube Mp3
+          </button>
+          <button id="nav-yt_video" onclick="navigate('yt_video')"
+            class="nav-tab px-3.5 py-2 rounded-lg text-xs font-semibold transition">
+            Mp4
+          </button>
+          <button id="nav-history" onclick="navigate('history')"
+            class="nav-tab px-3.5 py-2 rounded-lg text-xs font-semibold transition">
+            Data List
+          </button>
+        </nav>
 
-    <!-- Playlist Live Progress Header -->
-    <div id="playlistHeader" class="hidden mt-6 mb-3 flex items-center justify-between border-b border-[#2A2A2E] pb-3">
-      <div>
-        <p class="text-xs uppercase tracking-wider text-gray-400">Playlist Folder</p>
-        <h2 id="playlistTitle" class="text-lg font-semibold text-white"></h2>
+        <!-- Back & Logout -->
+        <div class="flex items-center gap-2">
+          <button id="backBtn" onclick="goBack()"
+            class="text-xs font-medium text-gray-300 hover:text-white bg-[#121212] border border-[#2E2E34] px-3 py-1.5 rounded-lg transition">
+            ← Back
+          </button>
+          <button onclick="handleLogout()"
+            class="text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 border border-red-500/20 px-3 py-1.5 rounded-lg transition">
+            Logout
+          </button>
+        </div>
       </div>
-      <span id="progressCounter" class="text-xs font-medium bg-violet-500/20 text-violet-300 px-3 py-1 rounded-full">
-        0 / 0
-      </span>
-    </div>
+    </header>
 
-    <!-- Playlist Live Tracklist -->
-    <ul id="trackList" class="hidden space-y-2 max-h-72 overflow-y-auto pr-1"></ul>
+    <!-- MAIN CONTENT CONTAINER -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-6">
 
-    <!-- Status Banner -->
-    <div id="statusBox" class="hidden mt-5 p-4 rounded-xl bg-[#121212] border border-[#2A2A2E] text-sm text-gray-300">
-      <p id="statusText"></p>
-    </div>
+      <!-- VIEW 1: HOME DASHBOARD (Matches Wireframe Grid) -->
+      <section id="view-home" class="space-y-6">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 class="text-2xl font-bold text-white">Home Page</h1>
+            <p class="text-xs text-gray-400">Welcome back, <span id="welcomeUser" class="text-violet-400 font-semibold"></span></p>
+          </div>
+          <!-- Local Save Path Setting -->
+          <div class="flex items-center gap-2 bg-[#17171B] border border-[#2A2A2E] rounded-xl px-3 py-2">
+            <span class="text-xs text-gray-400 whitespace-nowrap">Save Folder:</span>
+            <input id="customSaveDir" type="text" placeholder="Optional (e.g. D:\Music)"
+              class="bg-transparent text-xs text-white focus:outline-none w-48" />
+          </div>
+        </div>
+
+        <!-- WIREFRAME GRID: Left Stats (3 cols) + Right Note Space (1 col) -->
+        <div class="grid grid-cols-1 lg:grid-cols-4 gap-5 items-stretch">
+
+          <!-- Left Column: Top 3 Cards + Bottom 5 Cards -->
+          <div class="lg:col-span-3 flex flex-col justify-between gap-5">
+
+            <!-- Top Row: 3 Rounded Metric Cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div class="bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-6 flex flex-col justify-between">
+                <p class="text-xs uppercase tracking-wider text-gray-400">Songs Downloaded</p>
+                <p id="stat-songs" class="text-4xl font-extrabold text-violet-400 mt-4">0</p>
+                <p class="text-[11px] text-gray-500 mt-2">Unique MP3 tracks saved</p>
+              </div>
+
+              <div class="bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-6 flex flex-col justify-between">
+                <p class="text-xs uppercase tracking-wider text-gray-400">Videos Downloaded</p>
+                <p id="stat-videos-unique" class="text-4xl font-extrabold text-rose-400 mt-4">0</p>
+                <p class="text-[11px] text-gray-500 mt-2">Unique MP4 videos saved</p>
+              </div>
+
+              <div class="bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-6 flex flex-col justify-between">
+                <p class="text-xs uppercase tracking-wider text-gray-400">Songs With Duplicates</p>
+                <p id="stat-duplicates" class="text-4xl font-extrabold text-amber-400 mt-4">0</p>
+                <p class="text-[11px] text-gray-500 mt-2">Tracks downloaded 2+ times</p>
+              </div>
+            </div>
+
+            <!-- Bottom Row: 3 Unified Artist Cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div class="bg-[#17171B] border border-[#2A2A2E] rounded-xl p-5 flex flex-col justify-between">
+                <p class="text-xs uppercase tracking-wider text-gray-400">Top Artist</p>
+                <p id="stat-top-artist" class="text-xl font-bold text-white mt-3 truncate" title="">-</p>
+                <p class="text-[11px] text-gray-500 mt-1">Spotify + YouTube MP3</p>
+              </div>
+
+              <div class="bg-[#17171B] border border-[#2A2A2E] rounded-xl p-5 flex flex-col justify-between">
+                <p class="text-xs uppercase tracking-wider text-gray-400">Songs by Top Artist</p>
+                <p id="stat-top-artist-songs" class="text-3xl font-extrabold text-emerald-400 mt-3">0</p>
+                <p class="text-[11px] text-gray-500 mt-1">MP3 tracks downloaded</p>
+              </div>
+
+              <div class="bg-[#17171B] border border-[#2A2A2E] rounded-xl p-5 flex flex-col justify-between">
+                <p class="text-xs uppercase tracking-wider text-gray-400">Number of Artists</p>
+                <p id="stat-artists" class="text-3xl font-extrabold text-sky-400 mt-3">0</p>
+                <p class="text-[11px] text-gray-500 mt-1">Unique audio artists</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Persistent Note Space -->
+          <div class="bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-5 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <h2 class="text-sm font-bold text-violet-300">📝 Note Space</h2>
+                <span id="noteSavedBadge" class="text-[11px] text-emerald-400 opacity-0 transition">Saved ✓</span>
+              </div>
+              <p class="text-[11px] text-gray-400 mb-3">Add reminders for playlists to download or updates to make:</p>
+              <textarea id="noteBox" rows="8" placeholder="Write your notes here..."
+                class="w-full bg-[#101013] border border-[#2A2A2E] rounded-xl p-3 text-xs text-gray-200 focus:outline-none focus:border-violet-500 resize-none"></textarea>
+            </div>
+            <button onclick="saveNote()"
+              class="mt-3 w-full bg-violet-600/20 hover:bg-violet-600 text-violet-300 hover:text-white border border-violet-500/30 font-semibold py-2 rounded-xl text-xs transition">
+              Save Note
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: DOWNLOADER WORKSPACE (Playlist / Single / YT MP3 / MP4) -->
+      <section id="view-tool" class="hidden max-w-2xl mx-auto bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-8">
+        <h1 id="toolTitle" class="text-2xl font-bold text-white mb-1"></h1>
+        <p id="toolSubtitle" class="text-sm text-gray-400 mb-6"></p>
+
+        <div class="flex gap-2 mb-4">
+          <input id="mediaUrl" type="text"
+            class="flex-1 bg-[#101013] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500" />
+          <button id="actionBtn" onclick="runSelectedTool()"
+            class="bg-violet-600 hover:bg-violet-500 transition font-semibold px-6 py-3 rounded-xl text-sm whitespace-nowrap">
+            Download
+          </button>
+        </div>
+
+        <div id="playlistHeader" class="hidden mt-6 mb-3 flex items-center justify-between border-b border-[#2A2A2E] pb-3">
+          <div>
+            <p class="text-xs uppercase tracking-wider text-gray-400">Playlist Folder</p>
+            <h2 id="playlistTitle" class="text-lg font-semibold text-white"></h2>
+          </div>
+          <span id="progressCounter" class="text-xs font-medium bg-violet-500/20 text-violet-300 px-3 py-1 rounded-full">
+            0 / 0
+          </span>
+        </div>
+
+        <ul id="trackList" class="hidden space-y-2 max-h-72 overflow-y-auto pr-1"></ul>
+
+        <div id="statusBox" class="hidden mt-5 p-4 rounded-xl bg-[#101013] border border-[#2A2A2E] text-sm text-gray-300">
+          <p id="statusText"></p>
+        </div>
+      </section>
+
+      <!-- VIEW 3: DATA LIST (SQLite History + Excel Export) -->
+      <section id="view-history" class="hidden bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-6">
+        <div class="flex flex-wrap items-center justify-between gap-4 mb-5">
+          <div>
+            <h1 class="text-2xl font-bold text-white">Data List</h1>
+            <p class="text-xs text-gray-400">Stored in local SQLite • Repeat downloads increment Count by +1.</p>
+          </div>
+          <button onclick="exportHistoryExcel()"
+            class="text-xs font-semibold text-emerald-300 hover:text-white bg-emerald-500/10 hover:bg-emerald-600 border border-emerald-500/30 px-4 py-2.5 rounded-xl transition">
+            📥 Export to Excel (.csv)
+          </button>
+        </div>
+
+        <div class="overflow-x-auto max-h-[28rem] border border-[#2A2A2E] rounded-xl">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-[#101013] text-gray-400 uppercase border-b border-[#2A2A2E] sticky top-0">
+              <tr>
+                <th class="px-4 py-3">Title</th>
+                <th class="px-4 py-3">Artist</th>
+                <th class="px-4 py-3">Album</th>
+                <th class="px-4 py-3">Source</th>
+                <th class="px-4 py-3 text-center">Count</th>
+                <th class="px-4 py-3">Last Downloaded</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody" class="divide-y divide-[#26262B]"></tbody>
+          </table>
+        </div>
+      </section>
+
+    </main>
   </div>
 
   <script>
     let authToken = sessionStorage.getItem("mv_token") || "";
     let currentUser = sessionStorage.getItem("mv_user") || "";
+    let currentView = "home";
     let activeMode = "";
     let eventSource = null;
 
@@ -155,27 +262,22 @@
         placeholder: "https://open.spotify.com/track/..."
       },
       yt_audio: {
-        title: "YouTube → Audio (MP3)",
-        subtitle: "Paste a YouTube video link to extract MP3 audio.",
+        title: "YouTube → MP3 Audio",
+        subtitle: "Paste a YouTube video link to extract 192kbps MP3 audio.",
         placeholder: "https://www.youtube.com/watch?v=..."
       },
       yt_video: {
-        title: "YouTube → Video (MP4)",
+        title: "YouTube → MP4 Video",
         subtitle: "Paste a YouTube video link to download MP4 video with audio.",
         placeholder: "https://www.youtube.com/watch?v=..."
       }
     };
 
-    if (authToken) showHub(false);
+    if (authToken) enterApp(false);
 
-    // Support browser's hardware/top-left Back button
-    window.addEventListener("popstate", (event) => {
+    window.addEventListener("popstate", (e) => {
       if (!authToken) return;
-      if (event.state && event.state.screen === "tool") {
-        openTool(event.state.mode, false);
-      } else {
-        backToHub(false);
-      }
+      navigate((e.state && e.state.view) || "home", false);
     });
 
     async function handleLogin(e) {
@@ -202,7 +304,7 @@
       currentUser = data.username;
       sessionStorage.setItem("mv_token", authToken);
       sessionStorage.setItem("mv_user", currentUser);
-      showHub(true);
+      enterApp(true);
     }
 
     async function handleLogout() {
@@ -210,37 +312,132 @@
       await fetch("/api/logout", { method: "POST", headers: { "x-token": authToken } });
       authToken = "";
       sessionStorage.clear();
-      document.getElementById("hubScreen").classList.add("hidden");
-      document.getElementById("toolScreen").classList.add("hidden");
+      document.getElementById("appShell").classList.add("hidden");
       document.getElementById("loginScreen").classList.remove("hidden");
     }
 
-    function showHub(pushHistory = true) {
+    function enterApp(pushHistory = true) {
       document.getElementById("welcomeUser").innerText = currentUser;
       document.getElementById("loginScreen").classList.add("hidden");
-      document.getElementById("toolScreen").classList.add("hidden");
-      document.getElementById("hubScreen").classList.remove("hidden");
-      if (pushHistory) history.pushState({ screen: "hub" }, "", "#hub");
+      document.getElementById("appShell").classList.remove("hidden");
+      navigate("home", pushHistory);
     }
 
-    function openTool(mode, pushHistory = true) {
-      activeMode = mode;
-      document.getElementById("toolTitle").innerText = TOOL_META[mode].title;
-      document.getElementById("toolSubtitle").innerText = TOOL_META[mode].subtitle;
-      document.getElementById("mediaUrl").value = "";
-      document.getElementById("mediaUrl").placeholder = TOOL_META[mode].placeholder;
-      document.getElementById("playlistHeader").classList.add("hidden");
-      document.getElementById("trackList").classList.add("hidden");
-      document.getElementById("statusBox").classList.add("hidden");
-
-      document.getElementById("hubScreen").classList.add("hidden");
-      document.getElementById("toolScreen").classList.remove("hidden");
-      if (pushHistory) history.pushState({ screen: "tool", mode }, "", `#${mode}`);
+    function goBack() {
+      if (currentView !== "home") navigate("home", true);
+      else handleLogout();
     }
 
-    function backToHub(pushHistory = true) {
-      if (eventSource) eventSource.close();
-      showHub(pushHistory);
+    function navigate(view, pushHistory = true) {
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      currentView = view;
+
+      // Highlight active navbar tab
+      document.querySelectorAll(".nav-tab").forEach(btn => {
+        btn.classList.remove("bg-violet-600", "text-white");
+        btn.classList.add("text-gray-400", "hover:text-white", "hover:bg-[#232329]");
+      });
+      const activeTab = document.getElementById(`nav-${view}`);
+      if (activeTab) {
+        activeTab.classList.remove("text-gray-400", "hover:text-white", "hover:bg-[#232329]");
+        activeTab.classList.add("bg-violet-600", "text-white");
+      }
+
+      ["view-home", "view-tool", "view-history"].forEach(id =>
+        document.getElementById(id).classList.add("hidden")
+      );
+
+      if (view === "home") {
+        document.getElementById("view-home").classList.remove("hidden");
+        loadDashboard();
+      } else if (view === "history") {
+        document.getElementById("view-history").classList.remove("hidden");
+        loadHistory();
+      } else {
+        activeMode = view;
+        document.getElementById("toolTitle").innerText = TOOL_META[view].title;
+        document.getElementById("toolSubtitle").innerText = TOOL_META[view].subtitle;
+        document.getElementById("mediaUrl").value = "";
+        document.getElementById("mediaUrl").placeholder = TOOL_META[view].placeholder;
+        document.getElementById("playlistHeader").classList.add("hidden");
+        document.getElementById("trackList").classList.add("hidden");
+        document.getElementById("statusBox").classList.add("hidden");
+        document.getElementById("view-tool").classList.remove("hidden");
+      }
+
+      if (pushHistory) history.pushState({ view }, "", `#${view}`);
+    }
+
+    async function loadDashboard() {
+      const res = await fetch("/api/dashboard", { headers: { "x-token": authToken }, cache: "no-store" });
+      if (!res.ok) return;
+      const d = await res.json();
+      document.getElementById("stat-songs").innerText = d.songs_downloaded;
+      document.getElementById("stat-videos-unique").innerText = d.videos_unique;
+      document.getElementById("stat-duplicates").innerText = d.duplicates_count;
+      document.getElementById("stat-top-artist").innerText = d.top_artist;
+      document.getElementById("stat-top-artist").title = d.top_artist;
+      document.getElementById("stat-top-artist-songs").innerText = d.top_artist_songs;
+      document.getElementById("stat-artists").innerText = d.artists_count;
+      document.getElementById("noteBox").value = d.note || "";
+    }
+
+    async function saveNote() {
+      const content = document.getElementById("noteBox").value;
+      const res = await fetch("/api/note", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-token": authToken },
+        body: JSON.stringify({ content })
+      });
+      if (res.ok) {
+        const badge = document.getElementById("noteSavedBadge");
+        badge.classList.remove("opacity-0");
+        setTimeout(() => badge.classList.add("opacity-0"), 2000);
+      }
+    }
+
+    async function loadHistory() {
+      const tbody = document.getElementById("historyTableBody");
+      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-gray-400">Loading data...</td></tr>`;
+      try {
+        const res = await fetch("/api/history", {
+          headers: { "x-token": authToken },
+          cache: "no-store"
+        });
+        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        const rows = await res.json();
+        if (!Array.isArray(rows)) throw new Error("Invalid history response.");
+
+        if (!rows.length) {
+          tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-gray-400">No downloads recorded yet.</td></tr>`;
+          return;
+        }
+
+        tbody.innerHTML = rows.map(r => `
+          <tr class="hover:bg-[#1E1E24]">
+            <td class="px-4 py-3 font-medium text-white">${r.title}</td>
+            <td class="px-4 py-3 text-gray-300">${r.artist || "-"}</td>
+            <td class="px-4 py-3 text-gray-400">${r.album || "-"}</td>
+            <td class="px-4 py-3 text-gray-400">${r.source}</td>
+            <td class="px-4 py-3 text-center">
+              <span class="px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 font-bold">${r.count}</span>
+            </td>
+            <td class="px-4 py-3 text-gray-400">${r.last_downloaded}</td>
+          </tr>
+        `).join("");
+      } catch (error) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 6;
+        cell.className = "px-4 py-6 text-center text-red-300";
+        cell.textContent = `Unable to load download history: ${error instanceof Error ? error.message : String(error)}`;
+        row.appendChild(cell);
+        tbody.replaceChildren(row);
+      }
+    }
+
+    function exportHistoryExcel() {
+      window.location.href = `/api/history/export?token=${encodeURIComponent(authToken)}`;
     }
 
     function triggerBrowserDownload(jobId, filename) {
@@ -268,7 +465,6 @@
       btn.classList.add("opacity-50");
       statusBox.classList.remove("hidden");
 
-      // MODE 1: SPOTIFY PLAYLIST STREAM
       if (activeMode === "playlist") {
         if (!url.includes("spotify.com/playlist/")) {
           statusText.innerText = "❌ Please enter a valid Spotify playlist link.";
@@ -299,6 +495,7 @@
           if (data.type === "error") {
             statusText.innerText = "❌ Error: " + data.message;
             finishStream();
+            return;
           }
 
           if (data.type === "init") {
@@ -311,7 +508,7 @@
 
             data.tracks.forEach((t, idx) => {
               const li = document.createElement("li");
-              li.className = "flex items-center justify-between bg-[#121212] border border-[#26262B] rounded-xl px-4 py-2.5 text-sm";
+              li.className = "flex items-center justify-between bg-[#101013] border border-[#26262B] rounded-xl px-4 py-2.5 text-sm";
               li.innerHTML = `
                 <div class="truncate pr-3">
                   <p class="font-medium text-white truncate">${t.title}</p>
@@ -361,7 +558,6 @@
         return;
       }
 
-      // MODES 2, 3, 4: SINGLE FILE DOWNLOADS
       statusText.innerText = "⏳ Processing and converting... Please wait.";
       try {
         const res = await fetch("/api/download-single", {

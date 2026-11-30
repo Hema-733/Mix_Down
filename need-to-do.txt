@@ -4,4 +4,5 @@
 4. need to deploy the project.
 5. the command to run this code is python -m uvicorn app:app --reload
 6. Need to add feature for single song to downloaded
-7. need to add youtube video and audio features too
+7. need to add youtube video and audio features too -- Done
+8. cache problem ( when a section is loading, when we move to another section the loading this gone empty stoped but the download button is not enabled)
