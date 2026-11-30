@@ -3,33 +3,121 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Spotify Playlist to MP3 ZIP</title>
+  <title>MelodyVault Downloader</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-[#121212] text-white min-h-screen flex items-center justify-center p-4">
-  <div class="bg-[#1A1A1D] border border-[#2A2A2E] rounded-2xl p-8 w-full max-w-xl shadow-2xl">
-    <h1 class="text-2xl font-bold text-violet-400 mb-2">Spotify Playlist → MP3 ZIP</h1>
-    <p class="text-sm text-gray-400 mb-6">
-      Paste a <strong>public</strong> Spotify playlist link to fetch songs, embed album details, and download them in a playlist-named ZIP folder.
-    </p>
 
-    <div class="flex gap-2 mb-4">
-      <input
-        id="playlistUrl"
-        type="text"
-        placeholder="https://open.spotify.com/playlist/..."
-        class="flex-1 bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500"
-      />
-      <button
-        id="downloadBtn"
-        onclick="startDownload()"
-        class="bg-violet-600 hover:bg-violet-500 transition font-semibold px-6 py-3 rounded-xl text-sm whitespace-nowrap"
-      >
-        Fetch & Download
+  <!-- SCREEN 1: SIMPLE LOGIN -->
+  <div id="loginScreen" class="bg-[#1A1A1D] border border-[#2A2A2E] rounded-2xl p-8 w-full max-w-md shadow-2xl">
+    <h1 class="text-2xl font-bold text-violet-400 mb-1">MelodyVault</h1>
+    <p class="text-sm text-gray-400 mb-6">Sign in to access your media downloader.</p>
+
+    <form onsubmit="handleLogin(event)" class="space-y-4">
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Username</label>
+        <input id="username" type="text" required placeholder="Enter username"
+          class="w-full bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500" />
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Password</label>
+        <input id="password" type="password" required placeholder="Enter password"
+          class="w-full bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500" />
+      </div>
+      <p id="loginError" class="hidden text-xs text-red-400"></p>
+      <button type="submit"
+        class="w-full bg-violet-600 hover:bg-violet-500 transition font-semibold py-3 rounded-xl text-sm">
+        Sign In
+      </button>
+    </form>
+  </div>
+
+  <!-- SCREEN 2: FEATURE SELECTION HUB -->
+  <div id="hubScreen" class="hidden bg-[#1A1A1D] border border-[#2A2A2E] rounded-2xl p-8 w-full max-w-2xl shadow-2xl">
+    <!-- Top Navigation Bar -->
+    <div class="flex items-center justify-between mb-6 pb-4 border-b border-[#2A2A2E]">
+      <button onclick="handleLogout()"
+        class="flex items-center gap-1.5 text-xs font-medium text-gray-300 hover:text-white bg-[#121212] hover:bg-[#252529] border border-[#2E2E34] px-3.5 py-2 rounded-lg transition">
+        ← Back to Login
+      </button>
+      <button onclick="handleLogout()"
+        class="text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 px-3.5 py-2 rounded-lg transition">
+        Logout
       </button>
     </div>
 
-    <!-- Playlist Header & Progress Bar -->
+    <div class="mb-6">
+      <h1 class="text-2xl font-bold text-violet-400">Choose Your Tool</h1>
+      <p class="text-sm text-gray-400">Welcome back, <span id="welcomeUser" class="text-white font-medium"></span></p>
+    </div>
+
+    <!-- Optional Custom Local Download Folder -->
+    <div class="mb-6 bg-[#121212] border border-[#2A2A2E] rounded-xl p-4">
+      <label class="block text-xs text-gray-400 mb-1">
+        Optional Local Save Folder (leave blank to use browser Downloads only)
+      </label>
+      <input id="customSaveDir" type="text" placeholder="e.g., D:\My Music"
+        class="w-full bg-[#1A1A1D] border border-[#2E2E34] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500" />
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <button onclick="openTool('playlist')"
+        class="text-left p-5 rounded-xl bg-[#121212] border border-[#2A2A2E] hover:border-violet-500 transition">
+        <span class="text-xs font-semibold text-violet-400 uppercase tracking-wider">Spotify Batch</span>
+        <h2 class="text-lg font-bold mt-1">Playlist → MP3 ZIP</h2>
+        <p class="text-xs text-gray-400 mt-1">Download an entire public playlist into a named folder with full album tags.</p>
+      </button>
+
+      <button onclick="openTool('spotify_track')"
+        class="text-left p-5 rounded-xl bg-[#121212] border border-[#2A2A2E] hover:border-violet-500 transition">
+        <span class="text-xs font-semibold text-emerald-400 uppercase tracking-wider">Spotify Single</span>
+        <h2 class="text-lg font-bold mt-1">Single Song → MP3</h2>
+        <p class="text-xs text-gray-400 mt-1">Download one Spotify track directly as a tagged MP3 file.</p>
+      </button>
+
+      <button onclick="openTool('yt_audio')"
+        class="text-left p-5 rounded-xl bg-[#121212] border border-[#2A2A2E] hover:border-violet-500 transition">
+        <span class="text-xs font-semibold text-amber-400 uppercase tracking-wider">YouTube Audio</span>
+        <h2 class="text-lg font-bold mt-1">YouTube → MP3</h2>
+        <p class="text-xs text-gray-400 mt-1">Extract high-quality 192kbps MP3 audio from any YouTube link.</p>
+      </button>
+
+      <button onclick="openTool('yt_video')"
+        class="text-left p-5 rounded-xl bg-[#121212] border border-[#2A2A2E] hover:border-violet-500 transition">
+        <span class="text-xs font-semibold text-rose-400 uppercase tracking-wider">YouTube Video</span>
+        <h2 class="text-lg font-bold mt-1">YouTube → MP4</h2>
+        <p class="text-xs text-gray-400 mt-1">Download a YouTube video with audio directly in MP4 format.</p>
+      </button>
+    </div>
+  </div>
+
+  <!-- SCREEN 3: ACTIVE TOOL WORKSPACE -->
+  <div id="toolScreen" class="hidden bg-[#1A1A1D] border border-[#2A2A2E] rounded-2xl p-8 w-full max-w-xl shadow-2xl">
+    <!-- Top Navigation Bar -->
+    <div class="flex items-center justify-between mb-6 pb-4 border-b border-[#2A2A2E]">
+      <button onclick="backToHub()"
+        class="flex items-center gap-1.5 text-xs font-medium text-violet-300 hover:text-white bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 px-3.5 py-2 rounded-lg transition">
+        ← Back to Menu
+      </button>
+      <button onclick="handleLogout()"
+        class="text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 px-3.5 py-2 rounded-lg transition">
+        Logout
+      </button>
+    </div>
+
+    <h1 id="toolTitle" class="text-2xl font-bold text-white mb-1"></h1>
+    <p id="toolSubtitle" class="text-sm text-gray-400 mb-6"></p>
+
+    <div class="flex gap-2 mb-4">
+      <input id="mediaUrl" type="text"
+        class="flex-1 bg-[#121212] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500" />
+      <button id="actionBtn" onclick="runSelectedTool()"
+        class="bg-violet-600 hover:bg-violet-500 transition font-semibold px-6 py-3 rounded-xl text-sm whitespace-nowrap">
+        Download
+      </button>
+    </div>
+
+    <!-- Playlist Live Progress Header -->
     <div id="playlistHeader" class="hidden mt-6 mb-3 flex items-center justify-between border-b border-[#2A2A2E] pb-3">
       <div>
         <p class="text-xs uppercase tracking-wider text-gray-400">Playlist Folder</p>
@@ -40,122 +128,259 @@
       </span>
     </div>
 
-    <!-- Live Tracklist -->
+    <!-- Playlist Live Tracklist -->
     <ul id="trackList" class="hidden space-y-2 max-h-72 overflow-y-auto pr-1"></ul>
 
-    <!-- Final Status Banner -->
+    <!-- Status Banner -->
     <div id="statusBox" class="hidden mt-5 p-4 rounded-xl bg-[#121212] border border-[#2A2A2E] text-sm text-gray-300">
       <p id="statusText"></p>
     </div>
   </div>
 
   <script>
+    let authToken = sessionStorage.getItem("mv_token") || "";
+    let currentUser = sessionStorage.getItem("mv_user") || "";
+    let activeMode = "";
     let eventSource = null;
 
-    function startDownload() {
-      const url = document.getElementById("playlistUrl").value.trim();
-      const btn = document.getElementById("downloadBtn");
-      const playlistHeader = document.getElementById("playlistHeader");
-      const playlistTitle = document.getElementById("playlistTitle");
-      const progressCounter = document.getElementById("progressCounter");
-      const trackList = document.getElementById("trackList");
-      const statusBox = document.getElementById("statusBox");
-      const statusText = document.getElementById("statusText");
+    const TOOL_META = {
+      playlist: {
+        title: "Spotify Playlist → MP3 ZIP",
+        subtitle: "Paste a public Spotify playlist link to download all tracks into a named folder.",
+        placeholder: "https://open.spotify.com/playlist/..."
+      },
+      spotify_track: {
+        title: "Spotify Single Song → MP3",
+        subtitle: "Paste a Spotify song link to download a single tagged MP3.",
+        placeholder: "https://open.spotify.com/track/..."
+      },
+      yt_audio: {
+        title: "YouTube → Audio (MP3)",
+        subtitle: "Paste a YouTube video link to extract MP3 audio.",
+        placeholder: "https://www.youtube.com/watch?v=..."
+      },
+      yt_video: {
+        title: "YouTube → Video (MP4)",
+        subtitle: "Paste a YouTube video link to download MP4 video with audio.",
+        placeholder: "https://www.youtube.com/watch?v=..."
+      }
+    };
 
-      if (!url.includes("spotify.com/playlist/")) {
-        alert("Please enter a valid Spotify playlist link!");
+    if (authToken) showHub(false);
+
+    // Support browser's hardware/top-left Back button
+    window.addEventListener("popstate", (event) => {
+      if (!authToken) return;
+      if (event.state && event.state.screen === "tool") {
+        openTool(event.state.mode, false);
+      } else {
+        backToHub(false);
+      }
+    });
+
+    async function handleLogin(e) {
+      e.preventDefault();
+      const username = document.getElementById("username").value.trim();
+      const password = document.getElementById("password").value;
+      const errEl = document.getElementById("loginError");
+      errEl.classList.add("hidden");
+
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+
+      if (!res.ok) {
+        errEl.innerText = "Wrong username or password.";
+        errEl.classList.remove("hidden");
         return;
       }
 
+      const data = await res.json();
+      authToken = data.token;
+      currentUser = data.username;
+      sessionStorage.setItem("mv_token", authToken);
+      sessionStorage.setItem("mv_user", currentUser);
+      showHub(true);
+    }
+
+    async function handleLogout() {
       if (eventSource) eventSource.close();
+      await fetch("/api/logout", { method: "POST", headers: { "x-token": authToken } });
+      authToken = "";
+      sessionStorage.clear();
+      document.getElementById("hubScreen").classList.add("hidden");
+      document.getElementById("toolScreen").classList.add("hidden");
+      document.getElementById("loginScreen").classList.remove("hidden");
+    }
+
+    function showHub(pushHistory = true) {
+      document.getElementById("welcomeUser").innerText = currentUser;
+      document.getElementById("loginScreen").classList.add("hidden");
+      document.getElementById("toolScreen").classList.add("hidden");
+      document.getElementById("hubScreen").classList.remove("hidden");
+      if (pushHistory) history.pushState({ screen: "hub" }, "", "#hub");
+    }
+
+    function openTool(mode, pushHistory = true) {
+      activeMode = mode;
+      document.getElementById("toolTitle").innerText = TOOL_META[mode].title;
+      document.getElementById("toolSubtitle").innerText = TOOL_META[mode].subtitle;
+      document.getElementById("mediaUrl").value = "";
+      document.getElementById("mediaUrl").placeholder = TOOL_META[mode].placeholder;
+      document.getElementById("playlistHeader").classList.add("hidden");
+      document.getElementById("trackList").classList.add("hidden");
+      document.getElementById("statusBox").classList.add("hidden");
+
+      document.getElementById("hubScreen").classList.add("hidden");
+      document.getElementById("toolScreen").classList.remove("hidden");
+      if (pushHistory) history.pushState({ screen: "tool", mode }, "", `#${mode}`);
+    }
+
+    function backToHub(pushHistory = true) {
+      if (eventSource) eventSource.close();
+      showHub(pushHistory);
+    }
+
+    function triggerBrowserDownload(jobId, filename) {
+      const a = document.createElement("a");
+      a.href = `/api/file/${jobId}`;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    async function runSelectedTool() {
+      const url = document.getElementById("mediaUrl").value.trim();
+      const saveDir = document.getElementById("customSaveDir").value.trim();
+      const btn = document.getElementById("actionBtn");
+      const statusBox = document.getElementById("statusBox");
+      const statusText = document.getElementById("statusText");
+
+      if (!url) {
+        alert("Please paste a valid link first!");
+        return;
+      }
 
       btn.disabled = true;
       btn.classList.add("opacity-50");
-      playlistHeader.classList.add("hidden");
-      trackList.classList.add("hidden");
-      trackList.innerHTML = "";
       statusBox.classList.remove("hidden");
-      statusText.innerText = "🔍 Reading Spotify playlist...";
 
-      let totalTracks = 0;
-      let completedCount = 0;
-
-      eventSource = new EventSource(`/stream-download?url=${encodeURIComponent(url)}`);
-
-      eventSource.onmessage = (event) => {
-        const data = JSON.parse(event.data);
-
-        if (data.type === "error") {
-          statusText.innerText = "❌ Error: " + data.message;
-          cleanup();
+      // MODE 1: SPOTIFY PLAYLIST STREAM
+      if (activeMode === "playlist") {
+        if (!url.includes("spotify.com/playlist/")) {
+          statusText.innerText = "❌ Please enter a valid Spotify playlist link.";
+          btn.disabled = false;
+          btn.classList.remove("opacity-50");
+          return;
         }
 
-        if (data.type === "init") {
-          totalTracks = data.tracks.length;
-          playlistTitle.innerText = `📁 ${data.playlist_name}`;
-          progressCounter.innerText = `0 / ${totalTracks}`;
-          playlistHeader.classList.remove("hidden");
-          trackList.classList.remove("hidden");
-          statusText.innerText = "⬇️ Downloading tracks and tagging metadata...";
+        const playlistHeader = document.getElementById("playlistHeader");
+        const playlistTitle = document.getElementById("playlistTitle");
+        const progressCounter = document.getElementById("progressCounter");
+        const trackList = document.getElementById("trackList");
 
-          data.tracks.forEach((t, idx) => {
-            const li = document.createElement("li");
-            li.id = `track-${idx}`;
-            li.className = "flex items-center justify-between bg-[#121212] border border-[#26262B] rounded-xl px-4 py-2.5 text-sm";
-            li.innerHTML = `
-              <div class="truncate pr-3">
-                <p class="font-medium text-white truncate">${t.title}</p>
-                <p class="text-xs text-gray-400 truncate">${t.artist || "Unknown Artist"}</p>
-              </div>
-              <span id="badge-${idx}" class="text-xs px-2.5 py-1 rounded-full bg-gray-800 text-gray-400 shrink-0">
-                Waiting
-              </span>
-            `;
-            trackList.appendChild(li);
-          });
-        }
+        playlistHeader.classList.add("hidden");
+        trackList.classList.add("hidden");
+        trackList.innerHTML = "";
+        statusText.innerText = "🔍 Reading Spotify playlist...";
 
-        if (data.type === "progress") {
-          const badge = document.getElementById(`badge-${data.index}`);
-          if (!badge) return;
+        let totalTracks = 0;
+        let completedCount = 0;
 
-          if (data.status === "downloading") {
-            badge.className = "text-xs px-2.5 py-1 rounded-full bg-violet-500/20 text-violet-300 animate-pulse shrink-0";
-            badge.innerText = "Downloading...";
-            badge.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          } else if (data.status === "done") {
-            completedCount++;
-            progressCounter.innerText = `${completedCount} / ${totalTracks}`;
-            badge.className = "text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 shrink-0";
-            badge.innerText = "✓ Done";
-          } else if (data.status === "failed") {
-            badge.className = "text-xs px-2.5 py-1 rounded-full bg-red-500/20 text-red-300 shrink-0";
-            badge.innerText = "Skipped";
+        const streamUrl = `/api/stream-playlist?url=${encodeURIComponent(url)}&token=${encodeURIComponent(authToken)}&save_dir=${encodeURIComponent(saveDir)}`;
+        eventSource = new EventSource(streamUrl);
+
+        eventSource.onmessage = (event) => {
+          const data = JSON.parse(event.data);
+
+          if (data.type === "error") {
+            statusText.innerText = "❌ Error: " + data.message;
+            finishStream();
           }
+
+          if (data.type === "init") {
+            totalTracks = data.tracks.length;
+            playlistTitle.innerText = `📁 ${data.playlist_name}`;
+            progressCounter.innerText = `0 / ${totalTracks}`;
+            playlistHeader.classList.remove("hidden");
+            trackList.classList.remove("hidden");
+            statusText.innerText = "⬇️ Downloading tracks and embedding metadata...";
+
+            data.tracks.forEach((t, idx) => {
+              const li = document.createElement("li");
+              li.className = "flex items-center justify-between bg-[#121212] border border-[#26262B] rounded-xl px-4 py-2.5 text-sm";
+              li.innerHTML = `
+                <div class="truncate pr-3">
+                  <p class="font-medium text-white truncate">${t.title}</p>
+                  <p class="text-xs text-gray-400 truncate">${t.artist || "Unknown Artist"}</p>
+                </div>
+                <span id="badge-${idx}" class="text-xs px-2.5 py-1 rounded-full bg-gray-800 text-gray-400 shrink-0">Waiting</span>
+              `;
+              trackList.appendChild(li);
+            });
+          }
+
+          if (data.type === "progress") {
+            const badge = document.getElementById(`badge-${data.index}`);
+            if (!badge) return;
+            if (data.status === "downloading") {
+              badge.className = "text-xs px-2.5 py-1 rounded-full bg-violet-500/20 text-violet-300 animate-pulse shrink-0";
+              badge.innerText = "Downloading...";
+              badge.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            } else if (data.status === "done") {
+              completedCount++;
+              progressCounter.innerText = `${completedCount} / ${totalTracks}`;
+              badge.className = "text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 shrink-0";
+              badge.innerText = "✓ Done";
+            } else {
+              badge.className = "text-xs px-2.5 py-1 rounded-full bg-red-500/20 text-red-300 shrink-0";
+              badge.innerText = "Skipped";
+            }
+          }
+
+          if (data.type === "complete") {
+            statusText.innerText = `✅ Packed ${data.count} songs into "${data.filename}"!`;
+            triggerBrowserDownload(data.job_id, data.filename);
+            finishStream();
+          }
+        };
+
+        eventSource.onerror = () => {
+          statusText.innerText = "❌ Connection interrupted or session expired.";
+          finishStream();
+        };
+
+        function finishStream() {
+          if (eventSource) { eventSource.close(); eventSource = null; }
+          btn.disabled = false;
+          btn.classList.remove("opacity-50");
+        }
+        return;
+      }
+
+      // MODES 2, 3, 4: SINGLE FILE DOWNLOADS
+      statusText.innerText = "⏳ Processing and converting... Please wait.";
+      try {
+        const res = await fetch("/api/download-single", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-token": authToken },
+          body: JSON.stringify({ url, mode: activeMode, save_dir: saveDir })
+        });
+
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || "Download failed");
         }
 
-        if (data.type === "complete") {
-          statusText.innerText = `✅ Packed ${data.count} songs into "${data.filename}"! Download starting...`;
-          const a = document.createElement("a");
-          a.href = `/get-zip/${data.job_id}`;
-          a.download = data.filename;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          cleanup();
-        }
-      };
-
-      eventSource.onerror = () => {
-        statusText.innerText = "❌ Connection interrupted. Make sure the terminal server is running.";
-        cleanup();
-      };
-
-      function cleanup() {
-        if (eventSource) {
-          eventSource.close();
-          eventSource = null;
-        }
+        const data = await res.json();
+        statusText.innerText = `✅ Ready! Downloading "${data.filename}"...`;
+        triggerBrowserDownload(data.job_id, data.filename);
+      } catch (err) {
+        statusText.innerText = "❌ Error: " + err.message;
+      } finally {
         btn.disabled = false;
         btn.classList.remove("opacity-50");
       }
