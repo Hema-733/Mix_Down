@@ -1,3 +1,7 @@
 fastapi
 python-multipart
 uvicorn
+beautifulsoup4
+requests
+yt-dlp
+mutagen

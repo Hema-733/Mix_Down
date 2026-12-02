@@ -40,10 +40,9 @@
   <!-- AUTHENTICATED APP SHELL -->
   <div id="appShell" class="hidden flex-1 flex flex-col">
 
-    <!-- TOP NAVIGATION BAR (Matches Wireframe) -->
+    <!-- TOP NAVIGATION BAR -->
     <header class="bg-[#17171B] border-b border-[#2A2A2E] px-6 py-3 sticky top-0 z-20">
       <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-        <!-- Logo -->
         <button onclick="navigate('home')" class="flex items-center gap-2.5 text-left">
           <div class="w-9 h-9 rounded-xl bg-violet-600 flex items-center justify-center font-extrabold text-sm tracking-tight">
             MV
@@ -51,7 +50,6 @@
           <span class="font-bold text-base tracking-wide text-white">MelodyVault</span>
         </button>
 
-        <!-- Primary Navigation Links -->
         <nav class="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button id="nav-home" onclick="navigate('home')"
             class="nav-tab px-3.5 py-2 rounded-lg text-xs font-semibold transition">
@@ -79,7 +77,6 @@
           </button>
         </nav>
 
-        <!-- Back & Logout -->
         <div class="flex items-center gap-2">
           <button id="backBtn" onclick="goBack()"
             class="text-xs font-medium text-gray-300 hover:text-white bg-[#121212] border border-[#2E2E34] px-3 py-1.5 rounded-lg transition">
@@ -96,28 +93,23 @@
     <!-- MAIN CONTENT CONTAINER -->
     <main class="flex-1 max-w-7xl w-full mx-auto p-6">
 
-      <!-- VIEW 1: HOME DASHBOARD (Matches Wireframe Grid) -->
+      <!-- VIEW 1: HOME DASHBOARD -->
       <section id="view-home" class="space-y-6">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 class="text-2xl font-bold text-white">Home Page</h1>
             <p class="text-xs text-gray-400">Welcome back, <span id="welcomeUser" class="text-violet-400 font-semibold"></span></p>
           </div>
-          <!-- Local Save Path Setting -->
           <div class="flex items-center gap-2 bg-[#17171B] border border-[#2A2A2E] rounded-xl px-3 py-2">
             <span class="text-xs text-gray-400 whitespace-nowrap">Save Folder:</span>
             <input id="customSaveDir" type="text" placeholder="Optional (e.g. D:\Music)"
-              class="bg-transparent text-xs text-white focus:outline-none w-48" />
+              oninput="persistSaveDir()"
+              class="bg-transparent text-xs text-white focus:outline-none w-52" />
           </div>
         </div>
 
-        <!-- WIREFRAME GRID: Left Stats (3 cols) + Right Note Space (1 col) -->
         <div class="grid grid-cols-1 lg:grid-cols-4 gap-5 items-stretch">
-
-          <!-- Left Column: Top 3 Cards + Bottom 5 Cards -->
           <div class="lg:col-span-3 flex flex-col justify-between gap-5">
-
-            <!-- Top Row: 3 Rounded Metric Cards -->
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div class="bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-6 flex flex-col justify-between">
                 <p class="text-xs uppercase tracking-wider text-gray-400">Songs Downloaded</p>
@@ -134,11 +126,12 @@
               <div class="bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-6 flex flex-col justify-between">
                 <p class="text-xs uppercase tracking-wider text-gray-400">Songs With Duplicates</p>
                 <p id="stat-duplicates" class="text-4xl font-extrabold text-amber-400 mt-4">0</p>
-                <p class="text-[11px] text-gray-500 mt-2">Tracks downloaded 2+ times</p>
+                <p class="text-[11px] text-gray-500 mt-2">
+                  Tracks downloaded 2+ times • <span id="stat-skipped-inline" class="text-red-400">0 skipped</span>
+                </p>
               </div>
             </div>
 
-            <!-- Bottom Row: 3 Unified Artist Cards -->
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div class="bg-[#17171B] border border-[#2A2A2E] rounded-xl p-5 flex flex-col justify-between">
                 <p class="text-xs uppercase tracking-wider text-gray-400">Top Artist</p>
@@ -160,7 +153,6 @@
             </div>
           </div>
 
-          <!-- Right Column: Persistent Note Space -->
           <div class="bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-5 flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between mb-2">
@@ -179,19 +171,34 @@
         </div>
       </section>
 
-      <!-- VIEW 2: DOWNLOADER WORKSPACE (Playlist / Single / YT MP3 / MP4) -->
+      <!-- VIEW 2: DOWNLOADER WORKSPACE -->
       <section id="view-tool" class="hidden max-w-2xl mx-auto bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-8">
         <h1 id="toolTitle" class="text-2xl font-bold text-white mb-1"></h1>
         <p id="toolSubtitle" class="text-sm text-gray-400 mb-6"></p>
 
-        <div class="flex gap-2 mb-4">
+        <div class="flex flex-col sm:flex-row gap-2 mb-3">
           <input id="mediaUrl" type="text"
             class="flex-1 bg-[#101013] border border-[#2E2E34] rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500" />
-          <button id="actionBtn" onclick="runSelectedTool()"
-            class="bg-violet-600 hover:bg-violet-500 transition font-semibold px-6 py-3 rounded-xl text-sm whitespace-nowrap">
-            Download
-          </button>
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="startBtn" onclick="runSelectedTool()"
+              class="bg-violet-600 hover:bg-violet-500 transition font-semibold px-5 py-3 rounded-xl text-sm whitespace-nowrap">
+              Start
+            </button>
+            <button id="pauseBtn" onclick="pausePlaylist()" disabled
+              class="bg-amber-600/80 hover:bg-amber-500 transition font-semibold px-4 py-3 rounded-xl text-sm whitespace-nowrap opacity-40 cursor-not-allowed">
+              Pause
+            </button>
+            <button id="resumeBtn" onclick="resumePlaylist()" disabled
+              class="bg-emerald-600/80 hover:bg-emerald-500 transition font-semibold px-4 py-3 rounded-xl text-sm whitespace-nowrap opacity-40 cursor-not-allowed">
+              Resume
+            </button>
+          </div>
         </div>
+
+        <label id="subtitleOption" class="hidden mt-3 items-center gap-2 text-xs text-gray-300">
+          <input id="downloadSubtitles" type="checkbox" checked class="accent-violet-600" />
+          Embed available English subtitles in the MP4
+        </label>
 
         <div id="playlistHeader" class="hidden mt-6 mb-3 flex items-center justify-between border-b border-[#2A2A2E] pb-3">
           <div>
@@ -205,22 +212,64 @@
 
         <ul id="trackList" class="hidden space-y-2 max-h-72 overflow-y-auto pr-1"></ul>
 
+        <!-- SEPARATE SKIPPED FILES LIST WHILE DOWNLOADING -->
+        <div id="skippedSection" class="hidden mt-6 border-t border-[#2A2A2E] pt-4">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs uppercase tracking-wider text-red-300 font-semibold">Skipped Files</h3>
+            <span id="skippedCounter" class="text-xs font-medium bg-red-500/20 text-red-300 px-2.5 py-0.5 rounded-full">
+              0 skipped
+            </span>
+          </div>
+          <ul id="skippedList" class="space-y-2 max-h-48 overflow-y-auto pr-1"></ul>
+        </div>
+
         <div id="statusBox" class="hidden mt-5 p-4 rounded-xl bg-[#101013] border border-[#2A2A2E] text-sm text-gray-300">
           <p id="statusText"></p>
         </div>
       </section>
 
-      <!-- VIEW 3: DATA LIST (SQLite History + Excel Export) -->
+      <!-- VIEW 3: DATA LIST (DOWNLOADED + SKIPPED WITH FILTERING) -->
       <section id="view-history" class="hidden bg-[#17171B] border border-[#2A2A2E] rounded-2xl p-6">
         <div class="flex flex-wrap items-center justify-between gap-4 mb-5">
           <div>
             <h1 class="text-2xl font-bold text-white">Data List</h1>
-            <p class="text-xs text-gray-400">Stored in local SQLite • Repeat downloads increment Count by +1.</p>
+            <p class="text-xs text-gray-400">Combined Downloaded & Skipped files stored in SQLite • Filter by status, source, or keyword.</p>
           </div>
           <button onclick="exportHistoryExcel()"
             class="text-xs font-semibold text-emerald-300 hover:text-white bg-emerald-500/10 hover:bg-emerald-600 border border-emerald-500/30 px-4 py-2.5 rounded-xl transition">
-            📥 Export to Excel (.csv)
+            📥 Export Filtered (.csv)
           </button>
+        </div>
+
+        <!-- FILTER BAR -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4 bg-[#101013] border border-[#2A2A2E] rounded-xl p-3">
+          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
+            <button id="filter-status-all" onclick="setStatusFilter('all')"
+              class="status-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition">
+              All (<span id="count-all">0</span>)
+            </button>
+            <button id="filter-status-downloaded" onclick="setStatusFilter('downloaded')"
+              class="status-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition">
+              Downloaded (<span id="count-downloaded">0</span>)
+            </button>
+            <button id="filter-status-skipped" onclick="setStatusFilter('skipped')"
+              class="status-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition">
+              Skipped (<span id="count-skipped">0</span>)
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="sourceFilter" onchange="renderHistoryTable()"
+              class="bg-[#17171B] border border-[#2E2E34] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-violet-500">
+              <option value="all">All Sources</option>
+              <option value="Spotify">Spotify</option>
+              <option value="YouTube MP3">YouTube MP3</option>
+              <option value="YouTube MP4">YouTube MP4</option>
+            </select>
+            <input id="historySearch" type="text" placeholder="Search title, artist, reason..."
+              oninput="renderHistoryTable()"
+              class="bg-[#17171B] border border-[#2E2E34] rounded-lg px-3 py-1.5 text-xs text-white w-56 focus:outline-none focus:border-violet-500" />
+          </div>
         </div>
 
         <div class="overflow-x-auto max-h-[28rem] border border-[#2A2A2E] rounded-xl">
@@ -231,8 +280,9 @@
                 <th class="px-4 py-3">Artist</th>
                 <th class="px-4 py-3">Album</th>
                 <th class="px-4 py-3">Source</th>
+                <th class="px-4 py-3">Status</th>
                 <th class="px-4 py-3 text-center">Count</th>
-                <th class="px-4 py-3">Last Downloaded</th>
+                <th class="px-4 py-3">Last Updated</th>
               </tr>
             </thead>
             <tbody id="historyTableBody" class="divide-y divide-[#26262B]"></tbody>
@@ -249,6 +299,10 @@
     let currentView = "home";
     let activeMode = "";
     let eventSource = null;
+    let activePlaylistJobId = null;
+    let downloadAbortController = null;
+    let allHistoryRows = [];
+    let historyStatusFilter = "all";
 
     const TOOL_META = {
       playlist: {
@@ -273,12 +327,71 @@
       }
     };
 
+    const savedDir = localStorage.getItem("mv_save_dir");
+    if (savedDir) document.getElementById("customSaveDir").value = savedDir;
+
     if (authToken) enterApp(false);
 
     window.addEventListener("popstate", (e) => {
       if (!authToken) return;
       navigate((e.state && e.state.view) || "home", false);
     });
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function persistSaveDir() {
+      localStorage.setItem("mv_save_dir", document.getElementById("customSaveDir").value);
+    }
+
+    function handleUnauthorized() {
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      if (downloadAbortController) { downloadAbortController.abort(); downloadAbortController = null; }
+      activePlaylistJobId = null;
+      authToken = "";
+      currentUser = "";
+      sessionStorage.clear();
+      document.getElementById("appShell").classList.add("hidden");
+      document.getElementById("loginScreen").classList.remove("hidden");
+      const errEl = document.getElementById("loginError");
+      errEl.innerText = "Session expired. Please sign in again.";
+      errEl.classList.remove("hidden");
+    }
+
+    function setBtnState(btn, enabled) {
+      btn.disabled = !enabled;
+      btn.classList.toggle("opacity-40", !enabled);
+      btn.classList.toggle("cursor-not-allowed", !enabled);
+    }
+
+    function setToolButtons(state) {
+      const startBtn = document.getElementById("startBtn");
+      const pauseBtn = document.getElementById("pauseBtn");
+      const resumeBtn = document.getElementById("resumeBtn");
+      if (state === "idle") {
+        setBtnState(startBtn, true);
+        setBtnState(pauseBtn, false);
+        setBtnState(resumeBtn, false);
+      } else if (state === "running_playlist") {
+        setBtnState(startBtn, false);
+        setBtnState(pauseBtn, true);
+        setBtnState(resumeBtn, false);
+      } else if (state === "paused_playlist") {
+        setBtnState(startBtn, false);
+        setBtnState(pauseBtn, false);
+        setBtnState(resumeBtn, true);
+      } else if (state === "running_single") {
+        setBtnState(startBtn, false);
+        setBtnState(pauseBtn, false);
+        setBtnState(resumeBtn, false);
+      }
+    }
 
     async function handleLogin(e) {
       e.preventDefault();
@@ -308,7 +421,9 @@
     }
 
     async function handleLogout() {
-      if (eventSource) eventSource.close();
+      cancelActivePlaylist(true);
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      if (downloadAbortController) { downloadAbortController.abort(); downloadAbortController = null; }
       await fetch("/api/logout", { method: "POST", headers: { "x-token": authToken } });
       authToken = "";
       sessionStorage.clear();
@@ -328,11 +443,26 @@
       else handleLogout();
     }
 
-    function navigate(view, pushHistory = true) {
-      if (eventSource) { eventSource.close(); eventSource = null; }
-      currentView = view;
+    function cancelActivePlaylist(keepalive = false) {
+      if (activePlaylistJobId && authToken) {
+        const jobId = activePlaylistJobId;
+        activePlaylistJobId = null;
+        fetch(`/api/playlist/${encodeURIComponent(jobId)}/cancel`, {
+          method: "POST",
+          headers: { "x-token": authToken },
+          keepalive
+        }).catch(() => {});
+      }
+    }
 
-      // Highlight active navbar tab
+    function navigate(view, pushHistory = true) {
+      cancelActivePlaylist();
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      if (downloadAbortController) { downloadAbortController.abort(); downloadAbortController = null; }
+
+      currentView = view;
+      setToolButtons("idle");
+
       document.querySelectorAll(".nav-tab").forEach(btn => {
         btn.classList.remove("bg-violet-600", "text-white");
         btn.classList.add("text-gray-400", "hover:text-white", "hover:bg-[#232329]");
@@ -361,7 +491,15 @@
         document.getElementById("mediaUrl").placeholder = TOOL_META[view].placeholder;
         document.getElementById("playlistHeader").classList.add("hidden");
         document.getElementById("trackList").classList.add("hidden");
+        document.getElementById("trackList").innerHTML = "";
+        document.getElementById("skippedSection").classList.add("hidden");
+        document.getElementById("skippedList").innerHTML = "";
         document.getElementById("statusBox").classList.add("hidden");
+        document.getElementById("subtitleOption").classList.toggle("hidden", view !== "yt_video");
+        document.getElementById("subtitleOption").classList.toggle("flex", view === "yt_video");
+        const pauseTitle = view === "playlist" ? "Pause playlist download" : "Pause is available for Playlist downloads";
+        document.getElementById("pauseBtn").title = pauseTitle;
+        document.getElementById("resumeBtn").title = pauseTitle;
         document.getElementById("view-tool").classList.remove("hidden");
       }
 
@@ -370,11 +508,13 @@
 
     async function loadDashboard() {
       const res = await fetch("/api/dashboard", { headers: { "x-token": authToken }, cache: "no-store" });
+      if (res.status === 401) { handleUnauthorized(); return; }
       if (!res.ok) return;
       const d = await res.json();
       document.getElementById("stat-songs").innerText = d.songs_downloaded;
       document.getElementById("stat-videos-unique").innerText = d.videos_unique;
       document.getElementById("stat-duplicates").innerText = d.duplicates_count;
+      document.getElementById("stat-skipped-inline").innerText = `${d.skipped_count || 0} skipped`;
       document.getElementById("stat-top-artist").innerText = d.top_artist;
       document.getElementById("stat-top-artist").title = d.top_artist;
       document.getElementById("stat-top-artist-songs").innerText = d.top_artist_songs;
@@ -389,6 +529,7 @@
         headers: { "Content-Type": "application/json", "x-token": authToken },
         body: JSON.stringify({ content })
       });
+      if (res.status === 401) { handleUnauthorized(); return; }
       if (res.ok) {
         const badge = document.getElementById("noteSavedBadge");
         badge.classList.remove("opacity-0");
@@ -396,39 +537,95 @@
       }
     }
 
-    async function loadHistory() {
+    function updateStatusFilterButtons() {
+      ["all", "downloaded", "skipped"].forEach(st => {
+        const btn = document.getElementById(`filter-status-${st}`);
+        const active = historyStatusFilter === st;
+        btn.classList.toggle("bg-violet-600", active);
+        btn.classList.toggle("text-white", active);
+        btn.classList.toggle("bg-[#17171B]", !active);
+        btn.classList.toggle("text-gray-400", !active);
+        btn.classList.toggle("hover:text-white", !active);
+      });
+    }
+
+    function setStatusFilter(status) {
+      historyStatusFilter = status;
+      updateStatusFilterButtons();
+      renderHistoryTable();
+    }
+
+    function renderHistoryTable() {
       const tbody = document.getElementById("historyTableBody");
-      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-gray-400">Loading data...</td></tr>`;
+      const sourceFilter = document.getElementById("sourceFilter").value;
+      const searchQ = document.getElementById("historySearch").value.trim().toLowerCase();
+
+      const totalCount = allHistoryRows.length;
+      const downloadedCount = allHistoryRows.filter(r => r.status === "Downloaded").length;
+      const skippedCount = allHistoryRows.filter(r => r.status === "Skipped").length;
+      document.getElementById("count-all").innerText = totalCount;
+      document.getElementById("count-downloaded").innerText = downloadedCount;
+      document.getElementById("count-skipped").innerText = skippedCount;
+
+      const filtered = allHistoryRows.filter(r => {
+        if (historyStatusFilter === "downloaded" && r.status !== "Downloaded") return false;
+        if (historyStatusFilter === "skipped" && r.status !== "Skipped") return false;
+        if (sourceFilter !== "all" && r.source !== sourceFilter) return false;
+        if (searchQ) {
+          const hay = `${r.title} ${r.artist} ${r.album} ${r.source} ${r.reason || ""}`.toLowerCase();
+          if (!hay.includes(searchQ)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-gray-400">No matching records found.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(r => {
+        const isSkipped = r.status === "Skipped";
+        const statusBadge = isSkipped
+          ? `<span class="px-2.5 py-0.5 rounded-full bg-red-500/20 text-red-300 font-semibold">Skipped</span>`
+          : `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold">Downloaded</span>`;
+        const reasonHtml = isSkipped && r.reason
+          ? `<p class="text-[11px] text-red-300/80 mt-1 max-w-xs truncate" title="${escapeHtml(r.reason)}">${escapeHtml(r.reason)}</p>`
+          : "";
+        return `
+          <tr class="hover:bg-[#1E1E24]">
+            <td class="px-4 py-3 font-medium text-white">${escapeHtml(r.title)}</td>
+            <td class="px-4 py-3 text-gray-300">${escapeHtml(r.artist || "-")}</td>
+            <td class="px-4 py-3 text-gray-400">${escapeHtml(r.album || "-")}</td>
+            <td class="px-4 py-3 text-gray-400">${escapeHtml(r.source)}</td>
+            <td class="px-4 py-3">${statusBadge}${reasonHtml}</td>
+            <td class="px-4 py-3 text-center">
+              <span class="px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 font-bold">${r.count}</span>
+            </td>
+            <td class="px-4 py-3 text-gray-400 whitespace-nowrap">${escapeHtml(r.last_downloaded)}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function loadHistory() {
+      updateStatusFilterButtons();
+      const tbody = document.getElementById("historyTableBody");
+      tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-gray-400">Loading data...</td></tr>`;
       try {
         const res = await fetch("/api/history", {
           headers: { "x-token": authToken },
           cache: "no-store"
         });
+        if (res.status === 401) { handleUnauthorized(); return; }
         if (!res.ok) throw new Error(`Request failed (${res.status})`);
         const rows = await res.json();
         if (!Array.isArray(rows)) throw new Error("Invalid history response.");
-
-        if (!rows.length) {
-          tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-gray-400">No downloads recorded yet.</td></tr>`;
-          return;
-        }
-
-        tbody.innerHTML = rows.map(r => `
-          <tr class="hover:bg-[#1E1E24]">
-            <td class="px-4 py-3 font-medium text-white">${r.title}</td>
-            <td class="px-4 py-3 text-gray-300">${r.artist || "-"}</td>
-            <td class="px-4 py-3 text-gray-400">${r.album || "-"}</td>
-            <td class="px-4 py-3 text-gray-400">${r.source}</td>
-            <td class="px-4 py-3 text-center">
-              <span class="px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 font-bold">${r.count}</span>
-            </td>
-            <td class="px-4 py-3 text-gray-400">${r.last_downloaded}</td>
-          </tr>
-        `).join("");
+        allHistoryRows = rows;
+        renderHistoryTable();
       } catch (error) {
         const row = document.createElement("tr");
         const cell = document.createElement("td");
-        cell.colSpan = 6;
+        cell.colSpan = 7;
         cell.className = "px-4 py-6 text-center text-red-300";
         cell.textContent = `Unable to load download history: ${error instanceof Error ? error.message : String(error)}`;
         row.appendChild(cell);
@@ -437,7 +634,15 @@
     }
 
     function exportHistoryExcel() {
-      window.location.href = `/api/history/export?token=${encodeURIComponent(authToken)}`;
+      const source = document.getElementById("sourceFilter").value;
+      const q = document.getElementById("historySearch").value.trim();
+      const params = new URLSearchParams({
+        token: authToken,
+        status: historyStatusFilter,
+        source,
+        q
+      });
+      window.location.href = `/api/history/export?${params.toString()}`;
     }
 
     function triggerBrowserDownload(jobId, filename) {
@@ -449,10 +654,35 @@
       a.remove();
     }
 
+    async function pausePlaylist() {
+      if (!activePlaylistJobId) return;
+      const res = await fetch(`/api/playlist/${encodeURIComponent(activePlaylistJobId)}/pause`, {
+        method: "POST",
+        headers: { "x-token": authToken }
+      });
+      if (res.status === 401) { handleUnauthorized(); return; }
+      if (res.ok) {
+        setToolButtons("paused_playlist");
+        document.getElementById("statusText").innerText = "⏸ Paused. In-flight tracks will finish and no new tracks will start until you click Resume.";
+      }
+    }
+
+    async function resumePlaylist() {
+      if (!activePlaylistJobId) return;
+      const res = await fetch(`/api/playlist/${encodeURIComponent(activePlaylistJobId)}/resume`, {
+        method: "POST",
+        headers: { "x-token": authToken }
+      });
+      if (res.status === 401) { handleUnauthorized(); return; }
+      if (res.ok) {
+        setToolButtons("running_playlist");
+        document.getElementById("statusText").innerText = "⬇️ Resumed downloading tracks...";
+      }
+    }
+
     async function runSelectedTool() {
       const url = document.getElementById("mediaUrl").value.trim();
       const saveDir = document.getElementById("customSaveDir").value.trim();
-      const btn = document.getElementById("actionBtn");
       const statusBox = document.getElementById("statusBox");
       const statusText = document.getElementById("statusText");
 
@@ -461,36 +691,52 @@
         return;
       }
 
-      btn.disabled = true;
-      btn.classList.add("opacity-50");
       statusBox.classList.remove("hidden");
 
       if (activeMode === "playlist") {
         if (!url.includes("spotify.com/playlist/")) {
           statusText.innerText = "❌ Please enter a valid Spotify playlist link.";
-          btn.disabled = false;
-          btn.classList.remove("opacity-50");
+          setToolButtons("idle");
           return;
         }
+
+        cancelActivePlaylist();
+        if (eventSource) { eventSource.close(); eventSource = null; }
+
+        setToolButtons("running_playlist");
 
         const playlistHeader = document.getElementById("playlistHeader");
         const playlistTitle = document.getElementById("playlistTitle");
         const progressCounter = document.getElementById("progressCounter");
         const trackList = document.getElementById("trackList");
+        const skippedSection = document.getElementById("skippedSection");
+        const skippedList = document.getElementById("skippedList");
+        const skippedCounter = document.getElementById("skippedCounter");
 
         playlistHeader.classList.add("hidden");
         trackList.classList.add("hidden");
         trackList.innerHTML = "";
+        skippedSection.classList.add("hidden");
+        skippedList.innerHTML = "";
+        skippedCounter.innerText = "0 skipped";
         statusText.innerText = "🔍 Reading Spotify playlist...";
 
         let totalTracks = 0;
         let completedCount = 0;
+        let skippedCount = 0;
 
         const streamUrl = `/api/stream-playlist?url=${encodeURIComponent(url)}&token=${encodeURIComponent(authToken)}&save_dir=${encodeURIComponent(saveDir)}`;
-        eventSource = new EventSource(streamUrl);
+        const es = new EventSource(streamUrl);
+        eventSource = es;
 
-        eventSource.onmessage = (event) => {
+        es.onmessage = (event) => {
+          if (eventSource !== es) return;
           const data = JSON.parse(event.data);
+
+          if (data.type === "session") {
+            activePlaylistJobId = data.job_id;
+            return;
+          }
 
           if (data.type === "error") {
             statusText.innerText = "❌ Error: " + data.message;
@@ -498,7 +744,20 @@
             return;
           }
 
+          if (data.type === "paused") {
+            setToolButtons("paused_playlist");
+            statusText.innerText = `⏸ Paused (${completedCount} / ${totalTracks} done). Click Resume to continue.`;
+            return;
+          }
+
+          if (data.type === "resumed") {
+            setToolButtons("running_playlist");
+            statusText.innerText = "⬇️ Downloading tracks and embedding metadata...";
+            return;
+          }
+
           if (data.type === "init") {
+            activePlaylistJobId = data.job_id || activePlaylistJobId;
             totalTracks = data.tracks.length;
             playlistTitle.innerText = `📁 ${data.playlist_name}`;
             progressCounter.innerText = `0 / ${totalTracks}`;
@@ -511,8 +770,8 @@
               li.className = "flex items-center justify-between bg-[#101013] border border-[#26262B] rounded-xl px-4 py-2.5 text-sm";
               li.innerHTML = `
                 <div class="truncate pr-3">
-                  <p class="font-medium text-white truncate">${t.title}</p>
-                  <p class="text-xs text-gray-400 truncate">${t.artist || "Unknown Artist"}</p>
+                  <p class="font-medium text-white truncate">${escapeHtml(t.title)}</p>
+                  <p class="text-xs text-gray-400 truncate">${escapeHtml(t.artist || "Unknown Artist")}</p>
                 </div>
                 <span id="badge-${idx}" class="text-xs px-2.5 py-1 rounded-full bg-gray-800 text-gray-400 shrink-0">Waiting</span>
               `;
@@ -526,59 +785,100 @@
             if (data.status === "downloading") {
               badge.className = "text-xs px-2.5 py-1 rounded-full bg-violet-500/20 text-violet-300 animate-pulse shrink-0";
               badge.innerText = "Downloading...";
-              badge.scrollIntoView({ behavior: "smooth", block: "nearest" });
             } else if (data.status === "done") {
               completedCount++;
               progressCounter.innerText = `${completedCount} / ${totalTracks}`;
               badge.className = "text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 shrink-0";
               badge.innerText = "✓ Done";
             } else {
+              skippedCount++;
               badge.className = "text-xs px-2.5 py-1 rounded-full bg-red-500/20 text-red-300 shrink-0";
               badge.innerText = "Skipped";
+
+              skippedSection.classList.remove("hidden");
+              skippedCounter.innerText = `${skippedCount} skipped`;
+              const skippedLi = document.createElement("li");
+              skippedLi.className = "flex items-start justify-between gap-3 bg-[#101013] border border-red-500/20 rounded-xl px-4 py-2.5 text-xs";
+              skippedLi.innerHTML = `
+                <div class="min-w-0">
+                  <p class="font-semibold text-white truncate">${escapeHtml(data.title || "Unknown Track")}</p>
+                  <p class="text-gray-400 truncate">${escapeHtml(data.artist || "Unknown Artist")}</p>
+                  <p class="text-red-300/90 mt-1">${escapeHtml(data.reason || "Skipped while downloading")}</p>
+                </div>
+                <span class="px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 shrink-0">Skipped</span>
+              `;
+              skippedList.appendChild(skippedLi);
             }
           }
 
           if (data.type === "complete") {
-            statusText.innerText = `✅ Packed ${data.count} songs into "${data.filename}"!`;
+            const skipMsg = data.skipped_count ? ` (${data.skipped_count} skipped)` : "";
+            statusText.innerText = `✅ Packed ${data.count} songs into "${data.filename}"!${skipMsg}`;
             triggerBrowserDownload(data.job_id, data.filename);
             finishStream();
           }
         };
 
-        eventSource.onerror = () => {
+        es.onerror = () => {
+          if (eventSource !== es) return;
           statusText.innerText = "❌ Connection interrupted or session expired.";
           finishStream();
         };
 
         function finishStream() {
-          if (eventSource) { eventSource.close(); eventSource = null; }
-          btn.disabled = false;
-          btn.classList.remove("opacity-50");
+          if (eventSource === es) eventSource = null;
+          es.close();
+          activePlaylistJobId = null;
+          setToolButtons("idle");
         }
         return;
       }
 
+      setToolButtons("running_single");
       statusText.innerText = "⏳ Processing and converting... Please wait.";
+      const controller = new AbortController();
+      downloadAbortController = controller;
+
       try {
         const res = await fetch("/api/download-single", {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-token": authToken },
-          body: JSON.stringify({ url, mode: activeMode, save_dir: saveDir })
+          body: JSON.stringify({
+            url,
+            mode: activeMode,
+            save_dir: saveDir,
+            subtitles: document.getElementById("downloadSubtitles").checked
+          }),
+          signal: controller.signal
         });
 
+        if (res.status === 401) { handleUnauthorized(); return; }
+
         if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.detail || "Download failed");
+          const responseText = await res.text();
+          let message = responseText.trim() || `Download failed (${res.status})`;
+          try {
+            const errorData = JSON.parse(responseText);
+            message = errorData.detail || message;
+          } catch {
+            // Some server errors are returned as plain text instead of JSON.
+          }
+          throw new Error(message);
         }
 
         const data = await res.json();
-        statusText.innerText = `✅ Ready! Downloading "${data.filename}"...`;
+        const noteSuffix = data.note ? ` (${data.note})` : "";
+        statusText.innerText = `✅ Ready! Downloading "${data.filename}"${noteSuffix}...`;
         triggerBrowserDownload(data.job_id, data.filename);
       } catch (err) {
-        statusText.innerText = "❌ Error: " + err.message;
+        if (err.name !== "AbortError") {
+          statusText.innerText = "❌ Error: " + err.message;
+        }
       } finally {
-        btn.disabled = false;
-        btn.classList.remove("opacity-50");
+        if (downloadAbortController === controller) {
+          downloadAbortController = null;
+          setToolButtons("idle");
+        }
       }
     }
   </script>

@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import closing
 import csv
 import io
 import json
@@ -7,12 +8,14 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import threading
+import time
 import uuid
 import zipfile
 from datetime import datetime
 import requests
 from bs4 import BeautifulSoup
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
 import yt_dlp
@@ -22,72 +25,226 @@ app = FastAPI()
 
 VALID_USERNAME = os.getenv("APP_USERNAME", "hema")
 VALID_PASSWORD = os.getenv("APP_PASSWORD", "1234")
-DB_PATH = "history.db"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "history.db")
+READY_FILE_TTL_SECONDS = 2 * 60 * 60
+MAX_PLAYLIST_WORKERS = 3
+WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
 
 ACTIVE_TOKENS = set()
 READY_FILES = {}
+PLAYLIST_JOBS = {}
+DB_LOCK = threading.Lock()
+
 
 class LoginRequest(BaseModel):
     username: str
     password: str
 
+
 class SingleDownloadRequest(BaseModel):
     url: str
     mode: str
     save_dir: str = ""
+    subtitles: bool = True
+
 
 class NoteRequest(BaseModel):
     content: str
 
+
+class PlaylistJob:
+    def __init__(self, job_id: str, token: str):
+        self.job_id = job_id
+        self.token = token
+        self.pause_event = asyncio.Event()
+        self.pause_event.set()  # set = running, cleared = paused
+        self.cancel_event = asyncio.Event()
+
+
 # --- SQLITE DATABASE ---
+def get_db():
+    return closing(sqlite3.connect(DB_PATH, timeout=15))
+
+
 def init_db():
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS downloads (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                artist TEXT DEFAULT '',
-                album TEXT DEFAULT '',
-                source TEXT DEFAULT '',
-                count INTEGER DEFAULT 1,
-                last_downloaded TEXT NOT NULL
-            )
-        """)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS notes (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                content TEXT DEFAULT ''
-            )
-        """)
-        conn.execute("INSERT OR IGNORE INTO notes (id, content) VALUES (1, '')")
+    with DB_LOCK, get_db() as conn:
+        with conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS downloads (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    artist TEXT DEFAULT '',
+                    album TEXT DEFAULT '',
+                    source TEXT DEFAULT '',
+                    count INTEGER DEFAULT 1,
+                    last_downloaded TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS skipped_files (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    artist TEXT DEFAULT '',
+                    album TEXT DEFAULT '',
+                    source TEXT DEFAULT 'Spotify',
+                    reason TEXT DEFAULT '',
+                    count INTEGER DEFAULT 1,
+                    last_skipped TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS notes (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    content TEXT DEFAULT ''
+                )
+            """)
+            conn.execute("INSERT OR IGNORE INTO notes (id, content) VALUES (1, '')")
+
 
 init_db()
 
+
 def log_download(title: str, artist: str = "", album: str = "", source: str = "Spotify"):
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-    t_clean = title.strip()
-    a_clean = artist.strip()
-    with sqlite3.connect(DB_PATH) as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, count FROM downloads WHERE LOWER(title) = LOWER(?) AND LOWER(artist) = LOWER(?)",
-            (t_clean, a_clean),
-        )
-        row = cur.fetchone()
-        if row:
+    t_clean = (title or "").strip() or "Untitled"
+    a_clean = (artist or "").strip()
+    alb_clean = (album or "").strip()
+    with DB_LOCK, get_db() as conn:
+        with conn:
+            cur = conn.cursor()
             cur.execute(
-                "UPDATE downloads SET count = ?, last_downloaded = ?, album = COALESCE(NULLIF(?, ''), album) WHERE id = ?",
-                (row[1] + 1, now_str, album.strip(), row[0]),
+                "SELECT id, count FROM downloads WHERE LOWER(title) = LOWER(?) AND LOWER(artist) = LOWER(?)",
+                (t_clean, a_clean),
             )
-        else:
+            row = cur.fetchone()
+            if row:
+                cur.execute(
+                    "UPDATE downloads SET count = ?, last_downloaded = ?, album = COALESCE(NULLIF(?, ''), album), source = ? WHERE id = ?",
+                    (row[1] + 1, now_str, alb_clean, source, row[0]),
+                )
+            else:
+                cur.execute(
+                    "INSERT INTO downloads (title, artist, album, source, count, last_downloaded) VALUES (?, ?, ?, ?, 1, ?)",
+                    (t_clean, a_clean, alb_clean, source, now_str),
+                )
+
+
+def log_skipped(title: str, artist: str = "", album: str = "", source: str = "Spotify", reason: str = "Download failed"):
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    t_clean = (title or "").strip() or "Unknown Track"
+    a_clean = (artist or "").strip()
+    alb_clean = (album or "").strip()
+    r_clean = (reason or "Download failed").strip()[:300]
+    with DB_LOCK, get_db() as conn:
+        with conn:
+            cur = conn.cursor()
             cur.execute(
-                "INSERT INTO downloads (title, artist, album, source, count, last_downloaded) VALUES (?, ?, ?, ?, 1, ?)",
-                (t_clean, a_clean, album.strip(), source, now_str),
+                "SELECT id, count FROM skipped_files WHERE LOWER(title) = LOWER(?) AND LOWER(artist) = LOWER(?) AND LOWER(source) = LOWER(?)",
+                (t_clean, a_clean, source),
             )
+            row = cur.fetchone()
+            if row:
+                cur.execute(
+                    "UPDATE skipped_files SET count = ?, reason = ?, last_skipped = ?, album = COALESCE(NULLIF(?, ''), album) WHERE id = ?",
+                    (row[1] + 1, r_clean, now_str, alb_clean, row[0]),
+                )
+            else:
+                cur.execute(
+                    "INSERT INTO skipped_files (title, artist, album, source, reason, count, last_skipped) VALUES (?, ?, ?, ?, ?, 1, ?)",
+                    (t_clean, a_clean, alb_clean, source, r_clean, now_str),
+                )
+
 
 def verify_token(token: str):
     if not token or token not in ACTIVE_TOKENS:
         raise HTTPException(status_code=401, detail="Unauthorized. Please log in again.")
+
+
+# --- TOOLING, PATHS & SANITIZATION ---
+def find_ffmpeg_dir():
+    """Locate FFmpeg directory if not already on PATH, or raise a clear error."""
+    if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+        return None
+
+    # Check common Windows WinGet package install location in case PATH was not refreshed.
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    if local_app_data:
+        winget_dir = os.path.join(local_app_data, "Microsoft", "WinGet", "Packages")
+        if os.path.isdir(winget_dir):
+            for root, _dirs, files in os.walk(winget_dir):
+                if "ffmpeg.exe" in files and "ffprobe.exe" in files:
+                    return root
+
+    raise RuntimeError("FFmpeg was not found. Install FFmpeg and make sure it is available on PATH.")
+
+
+def get_js_runtimes():
+    runtimes = {}
+    if shutil.which("deno"):
+        runtimes["deno"] = {}
+    if shutil.which("node"):
+        runtimes["node"] = {}
+    return runtimes
+
+
+def get_yt_dlp_base_opts():
+    ffmpeg_dir = find_ffmpeg_dir()
+    opts = {
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+    }
+    js_runtimes = get_js_runtimes()
+    if js_runtimes:
+        opts["js_runtimes"] = js_runtimes
+    if ffmpeg_dir:
+        opts["ffmpeg_location"] = ffmpeg_dir
+    return opts
+
+
+def sanitize_filename(name: str, fallback: str = "Track") -> str:
+    cleaned = re.sub(r'[\\/*?:"<>|]', "", name or "")
+    cleaned = re.sub(r"[\x00-\x1f]", "", cleaned).strip(" .")
+    if not cleaned:
+        cleaned = fallback
+    if cleaned.upper() in WINDOWS_RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
+    return cleaned[:150]
+
+
+def normalize_save_dir(save_dir: str) -> str:
+    cleaned = (save_dir or "").strip().strip('"').strip("'").strip()
+    if cleaned:
+        os.makedirs(cleaned, exist_ok=True)
+    return cleaned
+
+
+def cleanup_expired_ready_files():
+    now = time.time()
+    expired_ids = [
+        jid for jid, info in list(READY_FILES.items())
+        if now - info.get("created_at", now) > READY_FILE_TTL_SECONDS
+    ]
+    for jid in expired_ids:
+        info = READY_FILES.pop(jid, None)
+        if info and info.get("temp_root"):
+            shutil.rmtree(info["temp_root"], ignore_errors=True)
+
+
+def summarize_error(exc: Exception) -> str:
+    msg = str(exc).strip() or exc.__class__.__name__
+    msg = re.sub(r"\x1b\[[0-9;]*m", "", msg)
+    if "ffmpeg" in msg.lower() or "ffprobe" in msg.lower():
+        return "FFmpeg not found or audio conversion failed."
+    if len(msg) > 180:
+        return msg[:177] + "..."
+    return msg
+
 
 # --- SCRAPERS & METADATA ---
 def get_spotify_playlist(playlist_url: str):
@@ -108,8 +265,8 @@ def get_spotify_playlist(playlist_url: str):
             entity = data["props"]["pageProps"]["state"]["data"]["entity"]
             playlist_name = entity.get("name") or entity.get("title") or playlist_name
             for idx, item in enumerate(entity.get("trackList", []), start=1):
-                title = item.get("title", "").strip()
-                artist = item.get("subtitle", "").strip()
+                title = (item.get("title") or "").replace("\xa0", " ").strip()
+                artist = (item.get("subtitle") or "").replace("\xa0", " ").strip()
                 if title:
                     tracks.append({"title": title, "artist": artist, "playlist_index": idx})
         except Exception:
@@ -117,18 +274,19 @@ def get_spotify_playlist(playlist_url: str):
 
     if not tracks:
         for idx, row in enumerate(soup.select('[data-testid="tracklist-row"]'), start=1):
-            spans = [s.get_text(strip=True) for s in row.find_all(["a", "span"]) if s.get_text(strip=True)]
+            spans = [s.get_text(strip=True).replace("\xa0", " ") for s in row.find_all(["a", "span"]) if s.get_text(strip=True)]
             if spans:
                 tracks.append({
                     "title": spans[0],
                     "artist": spans[1] if len(spans) >= 2 else "",
-                    "playlist_index": idx
+                    "playlist_index": idx,
                 })
 
-    playlist_name = re.sub(r'[\\/*?:"<>|]', "", playlist_name).strip() or "Spotify_Playlist"
+    playlist_name = sanitize_filename(playlist_name, "Spotify_Playlist")
     if not tracks:
         raise HTTPException(status_code=400, detail="No tracks found. Check that the playlist is public.")
     return playlist_name, tracks
+
 
 def get_spotify_single_track(track_url: str):
     clean_url = track_url.split("?")[0]
@@ -143,9 +301,9 @@ def get_spotify_single_track(track_url: str):
         try:
             data = json.loads(next_data.string)
             entity = data["props"]["pageProps"]["state"]["data"]["entity"]
-            title = (entity.get("name") or entity.get("title") or "").strip()
-            artists = [a.get("name", "") for a in entity.get("artists", []) if a.get("name")]
-            artist = ", ".join(artists) or entity.get("subtitle", "").strip()
+            title = (entity.get("name") or entity.get("title") or "").replace("\xa0", " ").strip()
+            artists = [a.get("name", "").replace("\xa0", " ").strip() for a in entity.get("artists", []) if a.get("name")]
+            artist = ", ".join(artists) or (entity.get("subtitle") or "").replace("\xa0", " ").strip()
             if title:
                 return {"title": title, "artist": artist}
         except Exception:
@@ -158,6 +316,7 @@ def get_spotify_single_track(track_url: str):
         return {"title": parts[0].strip(), "artist": parts[1].strip() if len(parts) > 1 else ""}
 
     raise HTTPException(status_code=400, detail="Could not extract song details.")
+
 
 def fetch_itunes_metadata(title: str, artist: str):
     query = f"{title} {artist}".strip()
@@ -184,7 +343,18 @@ def fetch_itunes_metadata(title: str, artist: str):
             }
     except Exception:
         pass
-    return {"title": title, "artist": artist, "album": "", "album_artist": artist, "track_num": "", "track_count": "", "genre": "", "year": "", "art_url": ""}
+    return {
+        "title": title,
+        "artist": artist,
+        "album": "",
+        "album_artist": artist,
+        "track_num": "",
+        "track_count": "",
+        "genre": "",
+        "year": "",
+        "art_url": "",
+    }
+
 
 def apply_id3_tags(mp3_path: str, meta: dict, fallback_track_num: int = 1):
     try:
@@ -220,46 +390,84 @@ def apply_id3_tags(mp3_path: str, meta: dict, fallback_track_num: int = 1):
 
     tags.save(mp3_path, v2_version=3)
 
-def download_spotify_mp3(track: dict, idx: int, out_dir: str):
+
+def reserve_output_base(out_dir: str, clean_filename: str, idx: int, name_lock=None, used_names=None) -> str:
+    def _pick():
+        candidate = clean_filename
+        if (used_names is not None and candidate.lower() in used_names) or os.path.exists(
+            os.path.join(out_dir, f"{candidate}.mp3")
+        ):
+            candidate = f"{clean_filename} ({idx})"
+            suffix = 2
+            while (used_names is not None and candidate.lower() in used_names) or os.path.exists(
+                os.path.join(out_dir, f"{candidate}.mp3")
+            ):
+                candidate = f"{clean_filename} ({idx}_{suffix})"
+                suffix += 1
+        if used_names is not None:
+            used_names.add(candidate.lower())
+        return os.path.join(out_dir, candidate)
+
+    if name_lock is not None:
+        with name_lock:
+            return _pick()
+    return _pick()
+
+
+def download_spotify_mp3(track: dict, idx: int, out_dir: str, name_lock=None, used_names=None):
     search_query = f"{track['title']} {track['artist']}".strip()
     meta = fetch_itunes_metadata(track["title"], track["artist"])
-    clean_filename = re.sub(r'[\\/*?:"<>|]', "", track["title"]).strip() or f"Track_{idx}"
+    clean_filename = sanitize_filename(track["title"], f"Track_{idx}")
+    final_base = reserve_output_base(out_dir, clean_filename, idx, name_lock=name_lock, used_names=used_names)
 
-    final_base = os.path.join(out_dir, clean_filename)
-    if os.path.exists(f"{final_base}.mp3"):
-        final_base = os.path.join(out_dir, f"{clean_filename} ({idx})")
-
+    # Escape literal '%' so yt-dlp outtmpl does not misinterpret song titles like "100%".
+    safe_outtmpl_base = final_base.replace("%", "%%")
+    base_opts = get_yt_dlp_base_opts()
     ydl_opts = {
+        **base_opts,
         "format": "bestaudio/best",
-        "outtmpl": f"{final_base}.%(ext)s",
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
+        "outtmpl": f"{safe_outtmpl_base}.%(ext)s",
         "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}],
     }
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        ydl.download([f"ytsearch1:{search_query} audio"])
-
     mp3_file = f"{final_base}.mp3"
+    search_targets = [f"ytsearch1:{search_query} audio", f"ytsearch1:{search_query}"]
+    last_error = None
+
+    for target in search_targets:
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([target])
+            if os.path.exists(mp3_file):
+                break
+        except Exception as exc:
+            last_error = exc
+
     if os.path.exists(mp3_file):
         apply_id3_tags(mp3_file, meta, idx)
         log_download(meta["title"], meta["artist"], meta["album"], "Spotify")
         return mp3_file
-    return None
+
+    if last_error:
+        raise last_error
+    raise RuntimeError("No matching audio result found on YouTube.")
+
 
 def copy_to_custom_folder(source_path: str, save_dir: str, subfolder: str = ""):
-    if not save_dir or not save_dir.strip():
+    cleaned = normalize_save_dir(save_dir)
+    if not cleaned:
         return
-    target_dir = os.path.join(save_dir.strip(), subfolder) if subfolder else save_dir.strip()
+    target_dir = os.path.join(cleaned, subfolder) if subfolder else cleaned
     os.makedirs(target_dir, exist_ok=True)
     shutil.copy2(source_path, os.path.join(target_dir, os.path.basename(source_path)))
+
 
 # --- API ROUTES ---
 @app.get("/", response_class=HTMLResponse)
 def serve_ui():
-    with open("index.html", "r", encoding="utf-8") as f:
-        return f.read()
+    with open(os.path.join(BASE_DIR, "index.html"), "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read(), headers={"Cache-Control": "no-store"})
+
 
 @app.post("/api/login")
 def login(req: LoginRequest):
@@ -269,17 +477,18 @@ def login(req: LoginRequest):
         return {"token": token, "username": req.username}
     raise HTTPException(status_code=401, detail="Invalid username or password.")
 
+
 @app.post("/api/logout")
 def logout(x_token: str = Header(default="")):
     ACTIVE_TOKENS.discard(x_token)
     return {"status": "logged_out"}
 
+
 @app.get("/api/dashboard")
 def get_dashboard(response: Response, x_token: str = Header(default="")):
     verify_token(x_token)
     response.headers["Cache-Control"] = "no-store"
-    with sqlite3.connect(DB_PATH) as conn:
-        # Unified Audio Stats: Spotify + YouTube MP3 (everything except YouTube MP4)
+    with DB_LOCK, get_db() as conn:
         songs_count = conn.execute(
             "SELECT COUNT(*) FROM downloads WHERE source != 'YouTube MP4'"
         ).fetchone()[0]
@@ -290,6 +499,10 @@ def get_dashboard(response: Response, x_token: str = Header(default="")):
 
         duplicates_count = conn.execute(
             "SELECT COUNT(*) FROM downloads WHERE count > 1"
+        ).fetchone()[0]
+
+        skipped_count = conn.execute(
+            "SELECT COUNT(*) FROM skipped_files"
         ).fetchone()[0]
 
         artists_count = conn.execute(
@@ -311,46 +524,122 @@ def get_dashboard(response: Response, x_token: str = Header(default="")):
         "songs_downloaded": songs_count,
         "videos_unique": videos_unique,
         "duplicates_count": duplicates_count,
+        "skipped_count": skipped_count,
         "artists_count": artists_count,
         "top_artist": top_artist_row[0] if top_artist_row else "None yet",
         "top_artist_songs": top_artist_row[1] if top_artist_row else 0,
-        "note": note_row[0] if note_row else ""
+        "note": note_row[0] if note_row else "",
     }
 
+
+@app.post("/api/note")
+def save_note(req: NoteRequest, x_token: str = Header(default="")):
+    verify_token(x_token)
+    with DB_LOCK, get_db() as conn:
+        with conn:
+            conn.execute(
+                "INSERT INTO notes (id, content) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET content = excluded.content",
+                (req.content,),
+            )
+    return {"status": "saved"}
+
+
+def query_combined_history(status: str = "all", source: str = "all", q: str = ""):
+    status_norm = (status or "all").strip().lower()
+    source_norm = (source or "all").strip().lower()
+    q_norm = (q or "").strip().lower()
+
+    items = []
+    with DB_LOCK, get_db() as conn:
+        if status_norm in ("all", "downloaded"):
+            rows = conn.execute("""
+                SELECT title, artist, album, source, count, last_downloaded
+                FROM downloads
+            """).fetchall()
+            for r in rows:
+                items.append({
+                    "title": r[0],
+                    "artist": r[1],
+                    "album": r[2],
+                    "source": r[3],
+                    "status": "Downloaded",
+                    "reason": "",
+                    "count": r[4],
+                    "last_downloaded": r[5],
+                })
+
+        if status_norm in ("all", "skipped"):
+            rows = conn.execute("""
+                SELECT title, artist, album, source, reason, count, last_skipped
+                FROM skipped_files
+            """).fetchall()
+            for r in rows:
+                items.append({
+                    "title": r[0],
+                    "artist": r[1],
+                    "album": r[2],
+                    "source": r[3],
+                    "status": "Skipped",
+                    "reason": r[4],
+                    "count": r[5],
+                    "last_downloaded": r[6],
+                })
+
+    if source_norm and source_norm != "all":
+        items = [it for it in items if (it["source"] or "").lower() == source_norm]
+
+    if q_norm:
+        items = [
+            it for it in items
+            if q_norm in (it["title"] or "").lower()
+            or q_norm in (it["artist"] or "").lower()
+            or q_norm in (it["album"] or "").lower()
+            or q_norm in (it["source"] or "").lower()
+            or q_norm in (it["reason"] or "").lower()
+        ]
+
+    items.sort(key=lambda it: (it["last_downloaded"] or "", it["title"] or ""), reverse=True)
+    return items
+
+
 @app.get("/api/history")
-def get_history(response: Response, x_token: str = Header(default="")):
+def get_history(
+    response: Response,
+    status: str = "all",
+    source: str = "all",
+    q: str = "",
+    x_token: str = Header(default=""),
+):
     verify_token(x_token)
     response.headers["Cache-Control"] = "no-store"
-    with sqlite3.connect(DB_PATH) as conn:
-        rows = conn.execute("""
-            SELECT title, artist, album, source, count, last_downloaded
-            FROM downloads
-            ORDER BY last_downloaded DESC, id DESC
-        """).fetchall()
-    return [
-        {
-            "title": row[0],
-            "artist": row[1],
-            "album": row[2],
-            "source": row[3],
-            "count": row[4],
-            "last_downloaded": row[5],
-        }
-        for row in rows
-    ]
+    return query_combined_history(status=status, source=source, q=q)
+
+
+@app.get("/api/skipped")
+def get_skipped(response: Response, x_token: str = Header(default="")):
+    verify_token(x_token)
+    response.headers["Cache-Control"] = "no-store"
+    return query_combined_history(status="skipped")
+
 
 @app.get("/api/history/export")
-def export_history(token: str):
+def export_history(token: str, status: str = "all", source: str = "all", q: str = ""):
     verify_token(token)
+    rows = query_combined_history(status=status, source=source, q=q)
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(["Title", "Artist", "Album", "Source", "Count", "Last Downloaded"])
-    with sqlite3.connect(DB_PATH) as conn:
-        writer.writerows(conn.execute("""
-            SELECT title, artist, album, source, count, last_downloaded
-            FROM downloads
-            ORDER BY last_downloaded DESC, id DESC
-        """))
+    writer.writerow(["Title", "Artist", "Album", "Source", "Status", "Reason", "Count", "Last Updated"])
+    for item in rows:
+        writer.writerow([
+            item["title"],
+            item["artist"],
+            item["album"],
+            item["source"],
+            item["status"],
+            item["reason"],
+            item["count"],
+            item["last_downloaded"],
+        ])
     return Response(
         content=output.getvalue(),
         media_type="text/csv; charset=utf-8",
@@ -360,15 +649,60 @@ def export_history(token: str):
         },
     )
 
+
+@app.post("/api/playlist/{job_id}/pause")
+def pause_playlist_job(job_id: str, x_token: str = Header(default="")):
+    verify_token(x_token)
+    job = PLAYLIST_JOBS.get(job_id)
+    if not job or job.token != x_token:
+        raise HTTPException(status_code=404, detail="Active playlist job not found.")
+    job.pause_event.clear()
+    return {"status": "paused", "job_id": job_id}
+
+
+@app.post("/api/playlist/{job_id}/resume")
+def resume_playlist_job(job_id: str, x_token: str = Header(default="")):
+    verify_token(x_token)
+    job = PLAYLIST_JOBS.get(job_id)
+    if not job or job.token != x_token:
+        raise HTTPException(status_code=404, detail="Active playlist job not found.")
+    job.pause_event.set()
+    return {"status": "running", "job_id": job_id}
+
+
+@app.post("/api/playlist/{job_id}/cancel")
+def cancel_playlist_job(job_id: str, x_token: str = Header(default="")):
+    verify_token(x_token)
+    job = PLAYLIST_JOBS.get(job_id)
+    if not job or job.token != x_token:
+        return {"status": "not_found", "job_id": job_id}
+    job.cancel_event.set()
+    job.pause_event.set()
+    return {"status": "cancelled", "job_id": job_id}
+
+
 @app.get("/api/stream-playlist")
-async def stream_playlist(url: str, token: str, save_dir: str = ""):
+async def stream_playlist(request: Request, url: str, token: str, save_dir: str = ""):
     async def event_generator():
+        job_id = str(uuid.uuid4())
+        job = PlaylistJob(job_id, token)
+        temp_dir = None
+        registered_ready = False
+
         try:
             verify_token(token)
+            find_ffmpeg_dir()
+            cleaned_save_dir = normalize_save_dir(save_dir)
+            PLAYLIST_JOBS[job_id] = job
             yield ": connected\n\n"
+            yield f"data: {json.dumps({'type': 'session', 'job_id': job_id})}\n\n"
 
             async def keep_alive(task):
                 while not task.done():
+                    if await request.is_disconnected():
+                        job.cancel_event.set()
+                        job.pause_event.set()
+                        break
                     done, _ = await asyncio.wait({task}, timeout=15)
                     if not done:
                         yield ": keepalive\n\n"
@@ -376,68 +710,163 @@ async def stream_playlist(url: str, token: str, save_dir: str = ""):
             playlist_task = asyncio.create_task(asyncio.to_thread(get_spotify_playlist, url))
             async for heartbeat in keep_alive(playlist_task):
                 yield heartbeat
+            if job.cancel_event.is_set():
+                playlist_task.cancel()
+                return
             playlist_name, tracks = await playlist_task
         except HTTPException as e:
             yield f"data: {json.dumps({'type': 'error', 'message': e.detail})}\n\n"
+            PLAYLIST_JOBS.pop(job_id, None)
             return
         except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': summarize_error(e)})}\n\n"
+            PLAYLIST_JOBS.pop(job_id, None)
             return
 
-        yield f"data: {json.dumps({'type': 'init', 'playlist_name': playlist_name, 'tracks': tracks})}\n\n"
-
-        temp_dir = tempfile.mkdtemp()
-        mp3_dir = os.path.join(temp_dir, playlist_name)
-        os.makedirs(mp3_dir, exist_ok=True)
-
-        for idx, track in enumerate(tracks):
-            yield f"data: {json.dumps({'type': 'progress', 'index': idx, 'status': 'downloading'})}\n\n"
-            try:
-                download_task = asyncio.create_task(
-                    asyncio.to_thread(download_spotify_mp3, track, idx + 1, mp3_dir)
-                )
-                async for heartbeat in keep_alive(download_task):
-                    yield heartbeat
-                mp3_path = await download_task
-                if mp3_path:
-                    copy_task = asyncio.create_task(
-                        asyncio.to_thread(copy_to_custom_folder, mp3_path, save_dir, playlist_name)
-                    )
-                    async for heartbeat in keep_alive(copy_task):
-                        yield heartbeat
-                    await copy_task
-                    status = "done"
-                else:
-                    status = "failed"
-            except Exception:
-                status = "failed"
-
-            yield f"data: {json.dumps({'type': 'progress', 'index': idx, 'status': status})}\n\n"
-
         try:
-            zip_path = os.path.join(temp_dir, f"{playlist_name}.zip")
+            yield f"data: {json.dumps({'type': 'init', 'job_id': job_id, 'playlist_name': playlist_name, 'tracks': tracks})}\n\n"
+
+            temp_dir = tempfile.mkdtemp()
+            mp3_dir = os.path.join(temp_dir, playlist_name)
+            os.makedirs(mp3_dir, exist_ok=True)
+
+            name_lock = threading.Lock()
+            used_names = set()
+            event_queue = asyncio.Queue()
+            track_queue = asyncio.Queue()
+            for idx, track in enumerate(tracks):
+                track_queue.put_nowait((idx, track))
+
+            skipped_count = 0
+            completed_count = 0
+
+            async def worker():
+                nonlocal skipped_count, completed_count
+                while not track_queue.empty():
+                    if job.cancel_event.is_set() or await request.is_disconnected():
+                        job.cancel_event.set()
+                        break
+
+                    if not job.pause_event.is_set():
+                        await job.pause_event.wait()
+                        if job.cancel_event.is_set():
+                            break
+
+                    try:
+                        idx, track = track_queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+
+                    await event_queue.put({"type": "progress", "index": idx, "status": "downloading"})
+                    try:
+                        mp3_path = await asyncio.to_thread(
+                            download_spotify_mp3, track, idx + 1, mp3_dir, name_lock, used_names
+                        )
+                        if mp3_path:
+                            if cleaned_save_dir:
+                                await asyncio.to_thread(copy_to_custom_folder, mp3_path, cleaned_save_dir, playlist_name)
+                            completed_count += 1
+                            await event_queue.put({"type": "progress", "index": idx, "status": "done"})
+                        else:
+                            reason = "Audio file could not be generated."
+                            skipped_count += 1
+                            await asyncio.to_thread(
+                                log_skipped, track["title"], track.get("artist", ""), "", "Spotify", reason
+                            )
+                            await event_queue.put({
+                                "type": "progress",
+                                "index": idx,
+                                "status": "skipped",
+                                "title": track["title"],
+                                "artist": track.get("artist", ""),
+                                "reason": reason,
+                            })
+                    except Exception as exc:
+                        reason = summarize_error(exc)
+                        skipped_count += 1
+                        await asyncio.to_thread(
+                            log_skipped, track["title"], track.get("artist", ""), "", "Spotify", reason
+                        )
+                        await event_queue.put({
+                            "type": "progress",
+                            "index": idx,
+                            "status": "skipped",
+                            "title": track["title"],
+                            "artist": track.get("artist", ""),
+                            "reason": reason,
+                        })
+                    finally:
+                        track_queue.task_done()
+
+            worker_count = min(MAX_PLAYLIST_WORKERS, max(1, len(tracks)))
+            workers_task = asyncio.gather(*(worker() for _ in range(worker_count)))
+            last_paused_state = False
+
+            while not workers_task.done():
+                if await request.is_disconnected():
+                    job.cancel_event.set()
+                    job.pause_event.set()
+                    break
+
+                is_paused = not job.pause_event.is_set()
+                if is_paused != last_paused_state:
+                    last_paused_state = is_paused
+                    yield f"data: {json.dumps({'type': 'paused' if is_paused else 'resumed'})}\n\n"
+
+                try:
+                    ev = await asyncio.wait_for(event_queue.get(), timeout=1.0)
+                    yield f"data: {json.dumps(ev)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+
+            await workers_task
+            while not event_queue.empty():
+                ev = event_queue.get_nowait()
+                yield f"data: {json.dumps(ev)}\n\n"
+
+            if job.cancel_event.is_set() or await request.is_disconnected():
+                return
+
             mp3_files = sorted([f for f in os.listdir(mp3_dir) if f.endswith(".mp3")])
+            if not mp3_files:
+                yield f"data: {json.dumps({'type': 'error', 'message': 'All tracks were skipped. Check your internet connection or FFmpeg setup.'})}\n\n"
+                return
+
+            zip_path = os.path.join(temp_dir, f"{playlist_name}.zip")
 
             def create_zip():
-                with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
+                with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED, allowZip64=True) as zipf:
                     for file in mp3_files:
                         zipf.write(os.path.join(mp3_dir, file), arcname=os.path.join(playlist_name, file))
 
             zip_task = asyncio.create_task(asyncio.to_thread(create_zip))
-            async for heartbeat in keep_alive(zip_task):
-                yield heartbeat
+            while not zip_task.done():
+                if await request.is_disconnected():
+                    zip_task.cancel()
+                    return
+                done, _ = await asyncio.wait({zip_task}, timeout=15)
+                if not done:
+                    yield ": keepalive\n\n"
             await zip_task
 
-            job_id = str(uuid.uuid4())
-            READY_FILES[job_id] = {
+            cleanup_expired_ready_files()
+            download_id = str(uuid.uuid4())
+            READY_FILES[download_id] = {
                 "path": zip_path,
                 "filename": f"{playlist_name}.zip",
                 "media_type": "application/zip",
+                "temp_root": temp_dir,
+                "created_at": time.time(),
             }
+            registered_ready = True
 
-            yield f"data: {json.dumps({'type': 'complete', 'job_id': job_id, 'filename': f'{playlist_name}.zip', 'count': len(mp3_files)})}\n\n"
+            yield f"data: {json.dumps({'type': 'complete', 'job_id': download_id, 'filename': f'{playlist_name}.zip', 'count': len(mp3_files), 'skipped_count': skipped_count})}\n\n"
         except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', 'message': f'Could not create playlist ZIP: {e}'})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': f'Playlist processing error: {summarize_error(e)}'})}\n\n"
+        finally:
+            PLAYLIST_JOBS.pop(job_id, None)
+            if temp_dir and not registered_ready:
+                shutil.rmtree(temp_dir, ignore_errors=True)
 
     return StreamingResponse(
         event_generator(),
@@ -445,68 +874,171 @@ async def stream_playlist(url: str, token: str, save_dir: str = ""):
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
+
 @app.post("/api/download-single")
 async def download_single(req: SingleDownloadRequest, x_token: str = Header(default="")):
     verify_token(x_token)
     temp_dir = tempfile.mkdtemp()
+    registered_ready = False
 
     def process_job():
+        find_ffmpeg_dir()
+        cleaned_save_dir = normalize_save_dir(req.save_dir)
+        base_opts = get_yt_dlp_base_opts()
+
         if req.mode == "spotify_track":
             track = get_spotify_single_track(req.url)
-            file_path = download_spotify_mp3(track, 1, temp_dir)
+            try:
+                file_path = download_spotify_mp3(track, 1, temp_dir)
+            except Exception as exc:
+                log_skipped(track["title"], track.get("artist", ""), "", "Spotify", summarize_error(exc))
+                raise
             if not file_path:
+                log_skipped(track["title"], track.get("artist", ""), "", "Spotify", "Failed to download track.")
                 raise HTTPException(status_code=400, detail="Failed to download track.")
-            copy_to_custom_folder(file_path, req.save_dir)
-            return file_path, os.path.basename(file_path), "audio/mpeg"
+            copy_to_custom_folder(file_path, cleaned_save_dir)
+            return file_path, os.path.basename(file_path), "audio/mpeg", ""
 
         elif req.mode == "yt_audio":
             ydl_opts = {
+                **base_opts,
                 "format": "bestaudio/best",
                 "outtmpl": os.path.join(temp_dir, "%(title)s.%(ext)s"),
-                "noplaylist": True,
-                "quiet": True,
-                "no_warnings": True,
                 "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}],
             }
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(req.url, download=True)
+            try:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    info = ydl.extract_info(req.url, download=True)
+            except Exception as exc:
+                log_skipped(req.url, "", "", "YouTube MP3", summarize_error(exc))
+                raise
             files = [f for f in os.listdir(temp_dir) if f.endswith(".mp3")]
             if not files:
+                log_skipped(req.url, "", "", "YouTube MP3", "YouTube audio download failed.")
                 raise HTTPException(status_code=400, detail="YouTube audio download failed.")
             file_path = os.path.join(temp_dir, files[0])
-            copy_to_custom_folder(file_path, req.save_dir)
+            copy_to_custom_folder(file_path, cleaned_save_dir)
             log_download(info.get("title", files[0]), info.get("uploader", ""), "", "YouTube MP3")
-            return file_path, files[0], "audio/mpeg"
+            return file_path, files[0], "audio/mpeg", ""
 
         elif req.mode == "yt_video":
-            ydl_opts = {
+            video_base_opts = {
+                **base_opts,
                 "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
                 "outtmpl": os.path.join(temp_dir, "%(title)s.%(ext)s"),
                 "merge_output_format": "mp4",
-                "noplaylist": True,
-                "quiet": True,
-                "no_warnings": True,
             }
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(req.url, download=True)
+            subtitle_note = ""
+            info = None
+            if req.subtitles:
+                with yt_dlp.YoutubeDL(video_base_opts) as probe_ydl:
+                    probe_info = probe_ydl.extract_info(req.url, download=False) or {}
+                manual_subs = probe_info.get("subtitles") or {}
+                auto_subs = probe_info.get("automatic_captions") or {}
+                manual_langs = [lang for lang in ("en", "en-US", "en-GB") if lang in manual_subs]
+                auto_langs = [lang for lang in ("en", "en-US") if lang in auto_subs]
+
+                sub_opts = None
+                if manual_langs:
+                    sub_opts = {
+                        **video_base_opts,
+                        "writesubtitles": True,
+                        "writeautomaticsub": False,
+                        "subtitleslangs": manual_langs,
+                        "subtitlesformat": "srt/vtt/best",
+                        "embedsubtitles": True,
+                        "postprocessors": [{"key": "FFmpegEmbedSubtitle"}],
+                    }
+                elif auto_langs:
+                    sub_opts = {
+                        **video_base_opts,
+                        "writesubtitles": True,
+                        "writeautomaticsub": True,
+                        "subtitleslangs": auto_langs,
+                        "subtitlesformat": "srt/vtt/best",
+                        "embedsubtitles": True,
+                        "postprocessors": [{"key": "FFmpegEmbedSubtitle"}],
+                    }
+
+                if sub_opts:
+                    try:
+                        with yt_dlp.YoutubeDL(sub_opts) as ydl:
+                            info = ydl.extract_info(req.url, download=True)
+                        requested_subs = (info or {}).get("requested_subtitles") or {}
+                        subtitle_note = "with embedded English subtitles" if requested_subs else "no English subtitles available"
+                    except yt_dlp.utils.DownloadError:
+                        for leftover in os.listdir(temp_dir):
+                            try:
+                                os.remove(os.path.join(temp_dir, leftover))
+                            except OSError:
+                                pass
+                        info = None
+
+                if info is None:
+                    subtitle_note = "no English subtitles available" if not sub_opts else "subtitles unavailable, downloaded video only"
+                    with yt_dlp.YoutubeDL(video_base_opts) as ydl:
+                        info = ydl.extract_info(req.url, download=True)
+            else:
+                with yt_dlp.YoutubeDL(video_base_opts) as ydl:
+                    info = ydl.extract_info(req.url, download=True)
+
             files = [f for f in os.listdir(temp_dir) if f.endswith(".mp4")]
             if not files:
+                log_skipped(req.url, "", "", "YouTube MP4", "YouTube video download failed.")
                 raise HTTPException(status_code=400, detail="YouTube video download failed.")
             file_path = os.path.join(temp_dir, files[0])
-            copy_to_custom_folder(file_path, req.save_dir)
-            log_download(info.get("title", files[0]), info.get("uploader", ""), "", "YouTube MP4")
-            return file_path, files[0], "video/mp4"
+            copy_to_custom_folder(file_path, cleaned_save_dir)
+            log_download((info or {}).get("title", files[0]), (info or {}).get("uploader", ""), "", "YouTube MP4")
+            return file_path, files[0], "video/mp4", subtitle_note
 
         raise HTTPException(status_code=400, detail="Invalid mode.")
 
-    file_path, filename, media_type = await asyncio.to_thread(process_job)
+    try:
+        file_path, filename, media_type, subtitle_note = await asyncio.to_thread(process_job)
+    except HTTPException:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+    except yt_dlp.utils.DownloadError as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        detail = str(exc).strip() or "The media download could not be completed."
+        if "ffmpeg" in detail.lower():
+            detail = f"{detail} Install FFmpeg and make sure it is available on PATH."
+        raise HTTPException(status_code=400, detail=detail) from exc
+    except (FileNotFoundError, RuntimeError) as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise HTTPException(
+            status_code=500,
+            detail=summarize_error(exc),
+        ) from exc
+    except requests.exceptions.RequestException as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise HTTPException(
+            status_code=502,
+            detail="Could not reach the media or metadata service. Check your internet connection and try again.",
+        ) from exc
+    except Exception as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise HTTPException(status_code=500, detail=summarize_error(exc)) from exc
+
+    cleanup_expired_ready_files()
     job_id = str(uuid.uuid4())
-    READY_FILES[job_id] = {"path": file_path, "filename": filename, "media_type": media_type}
-    return {"job_id": job_id, "filename": filename}
+    READY_FILES[job_id] = {
+        "path": file_path,
+        "filename": filename,
+        "media_type": media_type,
+        "temp_root": temp_dir,
+        "created_at": time.time(),
+    }
+    registered_ready = True
+    return {"job_id": job_id, "filename": filename, "note": subtitle_note}
+
 
 @app.get("/api/file/{job_id}")
-def get_ready_file(job_id: str):
+def get_ready_file(job_id: str, background_tasks: BackgroundTasks):
     info = READY_FILES.get(job_id)
     if not info or not os.path.exists(info["path"]):
         raise HTTPException(status_code=404, detail="File expired or not found.")
+    temp_root = info.get("temp_root") or os.path.dirname(info["path"])
+    READY_FILES.pop(job_id, None)
+    background_tasks.add_task(shutil.rmtree, temp_root, True)
     return FileResponse(path=info["path"], filename=info["filename"], media_type=info["media_type"])
