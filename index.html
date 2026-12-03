@@ -195,10 +195,18 @@
           </div>
         </div>
 
-        <label id="subtitleOption" class="hidden mt-3 items-center gap-2 text-xs text-gray-300">
-          <input id="downloadSubtitles" type="checkbox" checked class="accent-violet-600" />
-          Embed available English subtitles in the MP4
-        </label>
+        <div id="subtitleOption" class="hidden mt-3 flex-wrap items-center gap-3 text-xs text-gray-300">
+          <label class="flex items-center gap-2">
+            <input id="downloadSubtitles" type="checkbox" checked class="accent-violet-600" />
+            Include subtitles
+          </label>
+          <select id="subtitleMode"
+            class="bg-[#101013] border border-[#2E2E34] rounded-lg px-2.5 py-1.5 text-xs text-gray-200 focus:outline-none focus:border-violet-500">
+            <option value="burn">Burn into video (Always visible)</option>
+            <option value="embed">Embed track in MP4 + .srt</option>
+            <option value="srt">Video + .srt in ZIP</option>
+          </select>
+        </div>
 
         <div id="playlistHeader" class="hidden mt-6 mb-3 flex items-center justify-between border-b border-[#2A2A2E] pb-3">
           <div>
@@ -223,8 +231,12 @@
           <ul id="skippedList" class="space-y-2 max-h-48 overflow-y-auto pr-1"></ul>
         </div>
 
-        <div id="statusBox" class="hidden mt-5 p-4 rounded-xl bg-[#101013] border border-[#2A2A2E] text-sm text-gray-300">
+        <div id="statusBox" class="hidden mt-5 p-4 rounded-xl bg-[#101013] border border-[#2A2A2E] text-sm text-gray-300 space-y-2">
           <p id="statusText"></p>
+          <a id="subtitleDownloadLink" href="#" download=""
+            class="hidden inline-block text-xs font-semibold text-violet-300 hover:text-white bg-violet-600/20 hover:bg-violet-600 border border-violet-500/30 px-3 py-1.5 rounded-lg transition">
+            ⬇ Download Subtitle File
+          </a>
         </div>
       </section>
 
@@ -495,6 +507,7 @@
         document.getElementById("skippedSection").classList.add("hidden");
         document.getElementById("skippedList").innerHTML = "";
         document.getElementById("statusBox").classList.add("hidden");
+        resetSubtitleLink();
         document.getElementById("subtitleOption").classList.toggle("hidden", view !== "yt_video");
         document.getElementById("subtitleOption").classList.toggle("flex", view === "yt_video");
         const pauseTitle = view === "playlist" ? "Pause playlist download" : "Pause is available for Playlist downloads";
@@ -645,6 +658,17 @@
       window.location.href = `/api/history/export?${params.toString()}`;
     }
 
+    let activeSubtitleBlobUrl = null;
+
+    function resetSubtitleLink() {
+      const link = document.getElementById("subtitleDownloadLink");
+      if (link) link.classList.add("hidden");
+      if (activeSubtitleBlobUrl) {
+        URL.revokeObjectURL(activeSubtitleBlobUrl);
+        activeSubtitleBlobUrl = null;
+      }
+    }
+
     function triggerBrowserDownload(jobId, filename) {
       const a = document.createElement("a");
       a.href = `/api/file/${jobId}`;
@@ -652,6 +676,32 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
+    }
+
+    async function fetchAndOfferSubtitle(subJobId, subFilename) {
+      try {
+        const resp = await fetch(`/api/file/${encodeURIComponent(subJobId)}`);
+        if (!resp.ok) return;
+        const blob = await resp.blob();
+        resetSubtitleLink();
+        activeSubtitleBlobUrl = URL.createObjectURL(blob);
+        const link = document.getElementById("subtitleDownloadLink");
+        link.href = activeSubtitleBlobUrl;
+        link.download = subFilename;
+        link.innerText = `⬇ Download Subtitle (${subFilename})`;
+        link.classList.remove("hidden");
+        // Automatically download the subtitle file shortly after the video starts downloading.
+        setTimeout(() => {
+          const a = document.createElement("a");
+          a.href = activeSubtitleBlobUrl;
+          a.download = subFilename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }, 400);
+      } catch {
+        // Ignore subtitle auxiliary fetch failure; video download still succeeded.
+      }
     }
 
     async function pausePlaylist() {
@@ -835,6 +885,7 @@
       }
 
       setToolButtons("running_single");
+      resetSubtitleLink();
       statusText.innerText = "⏳ Processing and converting... Please wait.";
       const controller = new AbortController();
       downloadAbortController = controller;
@@ -847,7 +898,8 @@
             url,
             mode: activeMode,
             save_dir: saveDir,
-            subtitles: document.getElementById("downloadSubtitles").checked
+            subtitles: document.getElementById("downloadSubtitles").checked,
+            subtitle_mode: document.getElementById("subtitleMode").value
           }),
           signal: controller.signal
         });
@@ -870,6 +922,9 @@
         const noteSuffix = data.note ? ` (${data.note})` : "";
         statusText.innerText = `✅ Ready! Downloading "${data.filename}"${noteSuffix}...`;
         triggerBrowserDownload(data.job_id, data.filename);
+        if (data.subtitle_job_id && data.subtitle_filename) {
+          fetchAndOfferSubtitle(data.subtitle_job_id, data.subtitle_filename);
+        }
       } catch (err) {
         if (err.name !== "AbortError") {
           statusText.innerText = "❌ Error: " + err.message;

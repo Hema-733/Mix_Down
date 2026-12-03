@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import time
@@ -51,6 +52,7 @@ class SingleDownloadRequest(BaseModel):
     mode: str
     save_dir: str = ""
     subtitles: bool = True
+    subtitle_mode: str = "burn"
 
 
 class NoteRequest(BaseModel):
@@ -451,6 +453,78 @@ def download_spotify_mp3(track: dict, idx: int, out_dir: str, name_lock=None, us
     if last_error:
         raise last_error
     raise RuntimeError("No matching audio result found on YouTube.")
+
+
+def pick_subtitle_candidates(info: dict):
+    """Return ordered list of (lang, is_auto) candidates preferring English, then any manual subtitle."""
+    manual_subs = {k: v for k, v in (info.get("subtitles") or {}).items() if k != "live_chat"}
+    auto_subs = info.get("automatic_captions") or {}
+    candidates = []
+    seen = set()
+
+    def add_candidate(lang, is_auto):
+        key = (lang, is_auto)
+        if key not in seen:
+            seen.add(key)
+            candidates.append(key)
+
+    en_order = ("en", "en-US", "en-GB", "en-orig", "en-IN", "en-AU", "en-CA")
+    for lang in en_order:
+        if lang in manual_subs:
+            add_candidate(lang, False)
+    for lang in sorted(manual_subs):
+        if lang.startswith("en"):
+            add_candidate(lang, False)
+
+    for lang in ("en-orig", "en", "en-US", "en-GB"):
+        if lang in auto_subs:
+            add_candidate(lang, True)
+    for lang in sorted(auto_subs):
+        if lang.startswith("en") and "-" not in lang:
+            add_candidate(lang, True)
+
+    # Fallback: first available manual subtitle if video has no English captions at all.
+    for lang in sorted(manual_subs):
+        add_candidate(lang, False)
+
+    return candidates
+
+
+def download_best_subtitle(url: str, info: dict, temp_dir: str, base_opts: dict):
+    """Download a single best subtitle file (.srt or .vtt) without re-downloading the video."""
+    candidates = pick_subtitle_candidates(info)
+    if not candidates:
+        return None, "", False, "no subtitles available for this video"
+
+    last_error = ""
+    for lang, is_auto in candidates:
+        for fmt in ("srt/vtt/best", "vtt/srt/best"):
+            sub_opts = {
+                **base_opts,
+                "skip_download": True,
+                "writesubtitles": not is_auto,
+                "writeautomaticsub": is_auto,
+                "subtitleslangs": [lang],
+                "subtitlesformat": fmt,
+                "outtmpl": os.path.join(temp_dir, "mv_dl_sub.%(ext)s"),
+            }
+            try:
+                with yt_dlp.YoutubeDL(sub_opts) as ydl:
+                    ydl.download([url])
+                found = [
+                    os.path.join(temp_dir, f)
+                    for f in os.listdir(temp_dir)
+                    if f.startswith("mv_dl_sub") and f.endswith((".srt", ".vtt", ".ass", ".ssa"))
+                ]
+                if found:
+                    return found[0], lang, is_auto, ""
+            except Exception as exc:
+                msg = str(exc)
+                if "429" in msg:
+                    last_error = "YouTube rate-limited subtitle download (HTTP 429)"
+                else:
+                    last_error = summarize_error(exc)
+    return None, "", False, (last_error or "no subtitles available for this video")
 
 
 def copy_to_custom_folder(source_path: str, save_dir: str, subfolder: str = ""):
@@ -928,73 +1002,110 @@ async def download_single(req: SingleDownloadRequest, x_token: str = Header(defa
                 "outtmpl": os.path.join(temp_dir, "%(title)s.%(ext)s"),
                 "merge_output_format": "mp4",
             }
-            subtitle_note = ""
-            info = None
-            if req.subtitles:
-                with yt_dlp.YoutubeDL(video_base_opts) as probe_ydl:
-                    probe_info = probe_ydl.extract_info(req.url, download=False) or {}
-                manual_subs = probe_info.get("subtitles") or {}
-                auto_subs = probe_info.get("automatic_captions") or {}
-                manual_langs = [lang for lang in ("en", "en-US", "en-GB") if lang in manual_subs]
-                auto_langs = [lang for lang in ("en", "en-US") if lang in auto_subs]
-
-                sub_opts = None
-                if manual_langs:
-                    sub_opts = {
-                        **video_base_opts,
-                        "writesubtitles": True,
-                        "writeautomaticsub": False,
-                        "subtitleslangs": manual_langs,
-                        "subtitlesformat": "srt/vtt/best",
-                        "embedsubtitles": True,
-                        "postprocessors": [{"key": "FFmpegEmbedSubtitle"}],
-                    }
-                elif auto_langs:
-                    sub_opts = {
-                        **video_base_opts,
-                        "writesubtitles": True,
-                        "writeautomaticsub": True,
-                        "subtitleslangs": auto_langs,
-                        "subtitlesformat": "srt/vtt/best",
-                        "embedsubtitles": True,
-                        "postprocessors": [{"key": "FFmpegEmbedSubtitle"}],
-                    }
-
-                if sub_opts:
-                    try:
-                        with yt_dlp.YoutubeDL(sub_opts) as ydl:
-                            info = ydl.extract_info(req.url, download=True)
-                        requested_subs = (info or {}).get("requested_subtitles") or {}
-                        subtitle_note = "with embedded English subtitles" if requested_subs else "no English subtitles available"
-                    except yt_dlp.utils.DownloadError:
-                        for leftover in os.listdir(temp_dir):
-                            try:
-                                os.remove(os.path.join(temp_dir, leftover))
-                            except OSError:
-                                pass
-                        info = None
-
-                if info is None:
-                    subtitle_note = "no English subtitles available" if not sub_opts else "subtitles unavailable, downloaded video only"
-                    with yt_dlp.YoutubeDL(video_base_opts) as ydl:
-                        info = ydl.extract_info(req.url, download=True)
-            else:
-                with yt_dlp.YoutubeDL(video_base_opts) as ydl:
-                    info = ydl.extract_info(req.url, download=True)
+            with yt_dlp.YoutubeDL(video_base_opts) as ydl:
+                info = ydl.extract_info(req.url, download=True)
 
             files = [f for f in os.listdir(temp_dir) if f.endswith(".mp4")]
             if not files:
                 log_skipped(req.url, "", "", "YouTube MP4", "YouTube video download failed.")
                 raise HTTPException(status_code=400, detail="YouTube video download failed.")
-            file_path = os.path.join(temp_dir, files[0])
+
+            video_filename = files[0]
+            file_path = os.path.join(temp_dir, video_filename)
+            media_type = "video/mp4"
+            subtitle_note = ""
+            extra_sub_file = None
+
+            if req.subtitles:
+                sub_file, sub_lang, is_auto, sub_err = download_best_subtitle(req.url, info or {}, temp_dir, base_opts)
+                if not sub_file:
+                    subtitle_note = sub_err
+                else:
+                    sub_mode = (req.subtitle_mode or "burn").strip().lower()
+                    ffmpeg_dir = find_ffmpeg_dir()
+                    ffmpeg_exe = os.path.join(ffmpeg_dir, "ffmpeg.exe" if os.name == "nt" else "ffmpeg") if ffmpeg_dir else "ffmpeg"
+                    lang_label = f"{sub_lang} auto" if is_auto else sub_lang
+                    sub_ext = os.path.splitext(sub_file)[1]
+                    matched_sub_name = os.path.splitext(video_filename)[0] + sub_ext
+
+                    if sub_mode == "srt":
+                        matched_sub = os.path.join(temp_dir, matched_sub_name)
+                        if os.path.abspath(sub_file) != os.path.abspath(matched_sub):
+                            os.replace(sub_file, matched_sub)
+                        copy_to_custom_folder(file_path, cleaned_save_dir)
+                        copy_to_custom_folder(matched_sub, cleaned_save_dir)
+                        zip_name = os.path.splitext(video_filename)[0] + ".zip"
+                        zip_path = os.path.join(temp_dir, zip_name)
+                        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED, allowZip64=True) as zipf:
+                            zipf.write(file_path, arcname=video_filename)
+                            zipf.write(matched_sub, arcname=matched_sub_name)
+                        log_download((info or {}).get("title", video_filename), (info or {}).get("uploader", ""), "", "YouTube MP4")
+                        return zip_path, zip_name, "application/zip", f"with {lang_label} subtitle (.srt) in ZIP", None
+
+                    # Save an isolated copy of the subtitle file so user also gets the .srt alongside the MP4.
+                    sub_temp_dir = tempfile.mkdtemp()
+                    isolated_sub_path = os.path.join(sub_temp_dir, matched_sub_name)
+                    shutil.copy2(sub_file, isolated_sub_path)
+                    copy_to_custom_folder(isolated_sub_path, cleaned_save_dir)
+                    extra_sub_file = (isolated_sub_path, matched_sub_name, sub_temp_dir)
+
+                    try:
+                        # Use a simple relative subtitle filename inside temp_dir to avoid Windows path ':' escaping issues.
+                        safe_sub_name = f"mv_sub{sub_ext}"
+                        safe_sub_path = os.path.join(temp_dir, safe_sub_name)
+                        if os.path.abspath(sub_file) != os.path.abspath(safe_sub_path):
+                            os.replace(sub_file, safe_sub_path)
+
+                        safe_video_name = "mv_input.mp4"
+                        safe_video_path = os.path.join(temp_dir, safe_video_name)
+                        os.replace(file_path, safe_video_path)
+                        out_video_name = "mv_output.mp4"
+                        out_video_path = os.path.join(temp_dir, out_video_name)
+
+                        if sub_mode == "embed":
+                            subprocess.run(
+                                [
+                                    ffmpeg_exe, "-y", "-i", safe_video_name, "-i", safe_sub_name,
+                                    "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text",
+                                    "-disposition:s:0", "default", out_video_name,
+                                ],
+                                cwd=temp_dir, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            )
+                            os.replace(out_video_path, file_path)
+                            subtitle_note = f"with embedded {lang_label} subtitles + {sub_ext} file"
+                        else:
+                            # Burn subtitles directly into video frames so they display in every player.
+                            subprocess.run(
+                                [
+                                    ffmpeg_exe, "-y", "-i", safe_video_name,
+                                    "-vf", f"subtitles={safe_sub_name},scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                                    "-pix_fmt", "yuv420p",
+                                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                                    "-c:a", "copy", out_video_name,
+                                ],
+                                cwd=temp_dir, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            )
+                            os.replace(out_video_path, file_path)
+                            subtitle_note = f"with burned-in {lang_label} subtitles + {sub_ext} file"
+                    except Exception as exc:
+                        # Restore original MP4 if FFmpeg subtitle processing failed; .srt is still downloadable.
+                        if not os.path.exists(file_path) and os.path.exists(os.path.join(temp_dir, "mv_input.mp4")):
+                            os.replace(os.path.join(temp_dir, "mv_input.mp4"), file_path)
+                        subtitle_note = f"video-only ({summarize_error(exc)}), {sub_ext} file ready separately"
+
             copy_to_custom_folder(file_path, cleaned_save_dir)
-            log_download((info or {}).get("title", files[0]), (info or {}).get("uploader", ""), "", "YouTube MP4")
-            return file_path, files[0], "video/mp4", subtitle_note
+            log_download((info or {}).get("title", video_filename), (info or {}).get("uploader", ""), "", "YouTube MP4")
+            return file_path, video_filename, media_type, subtitle_note, extra_sub_file
 
         raise HTTPException(status_code=400, detail="Invalid mode.")
 
     try:
-        file_path, filename, media_type, subtitle_note = await asyncio.to_thread(process_job)
+        res_tuple = await asyncio.to_thread(process_job)
+        if len(res_tuple) == 5:
+            file_path, filename, media_type, subtitle_note, extra_sub_file = res_tuple
+        else:
+            file_path, filename, media_type, subtitle_note = res_tuple
+            extra_sub_file = None
     except HTTPException:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise
@@ -1030,7 +1141,28 @@ async def download_single(req: SingleDownloadRequest, x_token: str = Header(defa
         "created_at": time.time(),
     }
     registered_ready = True
-    return {"job_id": job_id, "filename": filename, "note": subtitle_note}
+
+    subtitle_job_id = None
+    subtitle_filename = None
+    if extra_sub_file:
+        sub_path, sub_name, sub_temp_root = extra_sub_file
+        subtitle_job_id = str(uuid.uuid4())
+        READY_FILES[subtitle_job_id] = {
+            "path": sub_path,
+            "filename": sub_name,
+            "media_type": "text/plain; charset=utf-8",
+            "temp_root": sub_temp_root,
+            "created_at": time.time(),
+        }
+        subtitle_filename = sub_name
+
+    return {
+        "job_id": job_id,
+        "filename": filename,
+        "note": subtitle_note,
+        "subtitle_job_id": subtitle_job_id,
+        "subtitle_filename": subtitle_filename,
+    }
 
 
 @app.get("/api/file/{job_id}")
